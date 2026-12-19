@@ -100,6 +100,6 @@ Closes #42
 
 ## 报告问题
 
-提交 Bug 请使用 [Bug 报告模板](https://github.com/OWNER/ufook-launcher/issues/new?template=bug_report.yml)，
-功能建议请使用 [功能请求模板](https://github.com/OWNER/ufook-launcher/issues/new?template=feature_request.yml)，
+提交 Bug 请使用 [Bug 报告模板](https://github.com/JoncenWu/UFook_Launcher/issues/new?template=bug_report.yml)，
+功能建议请使用 [功能请求模板](https://github.com/JoncenWu/UFook_Launcher/issues/new?template=feature_request.yml)，
 并尽量附上操作系统、启动器版本、复现步骤与日志。

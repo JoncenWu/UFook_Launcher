@@ -20,5 +20,5 @@
 - GitHub 工作流：CI（构建与测试）、Release（标签触发多平台发布），以及 Issue/PR 模板与 Dependabot 配置
 - 社区文档：README、CONTRIBUTING、CODE_OF_CONDUCT、SECURITY、架构说明
 
-[Unreleased]: https://github.com/OWNER/ufook-launcher/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/OWNER/ufook-launcher/releases/tag/v0.1.0
+[Unreleased]: https://github.com/JoncenWu/UFook_Launcher/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/JoncenWu/UFook_Launcher/releases/tag/v0.1.0

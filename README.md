@@ -2,9 +2,11 @@
 
 # UFook Launcher
 
-**基于 Avalonia 与 .NET 的跨平台 Minecraft 启动器（开发中）**
+**UFook Launcher — Your BEST choice**
 
-[![CI](https://github.com/OWNER/ufook-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/ufook-launcher/actions/workflows/ci.yml)
+基于 Avalonia 与 .NET 的跨平台 Minecraft 启动器（开发中）
+
+[![CI](https://github.com/JoncenWu/UFook_Launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/JoncenWu/UFook_Launcher/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-11.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/Avalonia-12.2-8B44AC.svg)](https://avaloniaui.net/)
@@ -70,7 +72,7 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 ### 克隆与运行
 
 ```bash
-git clone https://github.com/OWNER/ufook-launcher.git
+git clone https://github.com/JoncenWu/UFook_Launcher.git
 cd ufook-launcher
 dotnet restore
 dotnet run --project src/UFookLauncher

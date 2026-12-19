@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: 使用疑问与讨论
-    url: https://github.com/OWNER/ufook-launcher/discussions
+    url: https://github.com/JoncenWu/UFook_Launcher/discussions
     about: 使用中遇到的一般性问题、想法交流请前往 Discussions。
   - name: 报告安全问题
-    url: https://github.com/OWNER/ufook-launcher/security/advisories/new
+    url: https://github.com/JoncenWu/UFook_Launcher/security/advisories/new
     about: 请勿公开提交安全漏洞，使用私密漏洞报告功能。
