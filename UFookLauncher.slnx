@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UFookLauncher.Core/UFookLauncher.Core.csproj" />
+    <Project Path="src/UFookLauncher/UFookLauncher.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/UFookLauncher.Tests/UFookLauncher.Tests.csproj" />
+  </Folder>
+</Solution>

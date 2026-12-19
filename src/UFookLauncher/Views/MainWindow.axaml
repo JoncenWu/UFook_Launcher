@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:UFookLauncher.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="880" d:DesignHeight="560"
+        x:Class="UFookLauncher.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/icon.ico"
+        Title="UFook Launcher"
+        Width="880" Height="560"
+        MinWidth="720" MinHeight="480"
+        WindowStartupLocation="CenterScreen">
+
+    <Design.DataContext>
+        <!-- 仅用于 IDE 预览器；运行时 DataContext 在 App.axaml.cs 中设置 -->
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <Grid Margin="32" RowDefinitions="Auto,*,Auto">
+
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Text="{Binding LauncherName}" FontSize="30" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding VersionText}" Opacity="0.6" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Left"
+                    MaxWidth="600" Spacing="10">
+            <TextBlock Text="游戏目录" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
+            <TextBlock Text="{Binding GameDirectory}" FontSize="16" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"
+                       Opacity="0.65" Margin="0,8,0,0" />
+        </StackPanel>
+
+        <Button Grid.Row="2" Content="启动游戏" MinWidth="140"
+                HorizontalAlignment="Right" HorizontalContentAlignment="Center"
+                IsEnabled="False" />
+
+    </Grid>
+</Window>

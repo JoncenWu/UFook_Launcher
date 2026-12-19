@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest</AnalysisLevel>
+
+    <!-- Package / assembly metadata -->
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <Product>UFook Launcher</Product>
+    <Authors>UFook Launcher Contributors</Authors>
+    <Copyright>Copyright (c) 2026 UFook Launcher Contributors</Copyright>
+    <NeutralLanguage>zh-CN</NeutralLanguage>
+    <RepositoryType>git</RepositoryType>
+
+    <!-- Source link / CI friendly builds -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+</Project>

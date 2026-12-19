@@ -1,0 +1,87 @@
+name: Bug 报告
+description: 报告启动器出现的异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你的反馈！提交前请先搜索是否已有类似 Issue。
+        请**不要**在日志或截图中暴露账户令牌、邮箱等敏感信息。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰、简洁地描述发生了什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序列出能够稳定复现该问题的操作。
+      placeholder: |
+        1. 启动 UFook Launcher
+        2. 点击 ...
+        3. 看到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 你认为正常情况下应该发生什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 实际发生了什么？如有报错信息请完整粘贴。
+    validations:
+      required: true
+
+  - type: input
+    id: launcher-version
+    attributes:
+      label: 启动器版本
+      description: 可在窗口标题区域或关于页面查看。
+      placeholder: "例如：v0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图
+      description: 粘贴相关日志、堆栈信息或上传截图（请先脱敏）。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认事项
+      options:
+        - label: 我已搜索现有 Issue，确认该问题尚未被报告。
+          required: true
+        - label: 我已确认日志中不包含敏感信息。
+          required: true
