@@ -44,3 +44,6 @@ Desktop.ini
 .env
 .env.*
 *.local.json
+
+# WorkBuddy local workspace metadata (never publish)
+.workbuddy/
