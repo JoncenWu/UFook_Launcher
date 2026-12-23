@@ -5,6 +5,7 @@ using UFookLauncher.Core;
 using UFookLauncher.Core.Accounts;
 using UFookLauncher.Core.Configuration;
 using UFookLauncher.Core.Hashing;
+using UFookLauncher.Core.Java;
 using UFookLauncher.Core.Minecraft;
 using UFookLauncher.Core.Paths;
 using UFookLauncher.Services;
@@ -13,48 +14,71 @@ namespace UFookLauncher.ViewModels;
 
 /// <summary>
 /// 主窗口视图模型：展示环境信息，获取与选择 Minecraft 正式版，下载校验所选版本文件，
-/// 管理离线 / Microsoft 账户登录，以及加载与保存启动器配置（游戏目录）。
+/// 管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），
+/// 以及按版本要求检测、匹配或下载 Java 运行时。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
 {
     private const string ReleaseType = "release";
 
     private readonly IVersionManifestSource _versionManifestSource;
+    private readonly IVersionMetadataSource _versionMetadataSource;
     private readonly IVersionInstaller _versionInstaller;
+    private readonly IJavaRuntimeDetector _javaRuntimeDetector;
+    private readonly IJavaRuntimeInstaller _javaRuntimeInstaller;
     private readonly IAccountStore _accountStore;
     private readonly IConfigStore _configStore;
     private readonly MicrosoftAuthFlow? _microsoftAuthFlow;
     private readonly string _defaultGameDirectory;
+    private readonly Dictionary<string, int> _requiredJavaMajors = new(StringComparer.Ordinal);
 
     /// <summary>供 XAML 设计时预览使用的无参构造函数；不会发起网络请求。</summary>
     public MainViewModel()
         : this(
             new HttpVersionManifestSource(new HttpClient()),
+            new HttpVersionMetadataSource(new HttpClient()),
             new VersionInstallService(new HttpClient()),
+            new SystemJavaRuntimeDetector(new ProcessJavaRuntimeProbe(), new SystemJavaRuntimeCandidateProvider()),
+            new JavaRuntimeInstallService(
+                new HttpClient(),
+                new HttpAdoptiumJavaRuntimeSource(new HttpClient()),
+                new ProcessJavaRuntimeProbe()),
             JsonAccountStore.CreateDefault(),
             JsonConfigStore.CreateDefault())
     {
     }
 
-    /// <summary>创建主窗口视图模型并注入版本清单数据源、版本安装器、账户与配置依赖。</summary>
+    /// <summary>创建主窗口视图模型并注入版本、Java 运行时、账户与配置依赖。</summary>
     /// <param name="versionManifestSource">版本清单数据源。</param>
+    /// <param name="versionMetadataSource">版本详情数据源（用于解析 Java 版本要求）。</param>
     /// <param name="versionInstaller">版本文件安装器。</param>
+    /// <param name="javaRuntimeDetector">本机 Java 运行时探测器。</param>
+    /// <param name="javaRuntimeInstaller">Java 运行时下载与安装服务。</param>
     /// <param name="accountStore">账户会话存储。</param>
     /// <param name="configStore">启动器配置存储。</param>
     /// <param name="microsoftAuthFlow">Microsoft 登录流程；未配置客户端 ID 时为 <see langword="null"/>。</param>
     public MainViewModel(
         IVersionManifestSource versionManifestSource,
+        IVersionMetadataSource versionMetadataSource,
         IVersionInstaller versionInstaller,
+        IJavaRuntimeDetector javaRuntimeDetector,
+        IJavaRuntimeInstaller javaRuntimeInstaller,
         IAccountStore accountStore,
         IConfigStore configStore,
         MicrosoftAuthFlow? microsoftAuthFlow = null)
     {
         ArgumentNullException.ThrowIfNull(versionManifestSource);
+        ArgumentNullException.ThrowIfNull(versionMetadataSource);
         ArgumentNullException.ThrowIfNull(versionInstaller);
+        ArgumentNullException.ThrowIfNull(javaRuntimeDetector);
+        ArgumentNullException.ThrowIfNull(javaRuntimeInstaller);
         ArgumentNullException.ThrowIfNull(accountStore);
         ArgumentNullException.ThrowIfNull(configStore);
         _versionManifestSource = versionManifestSource;
+        _versionMetadataSource = versionMetadataSource;
         _versionInstaller = versionInstaller;
+        _javaRuntimeDetector = javaRuntimeDetector;
+        _javaRuntimeInstaller = javaRuntimeInstaller;
         _accountStore = accountStore;
         _configStore = configStore;
         _microsoftAuthFlow = microsoftAuthFlow;
@@ -65,6 +89,9 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>已加载的正式版版本条目，保持清单原始顺序。</summary>
     public ObservableCollection<VersionEntry> Versions { get; } = [];
+
+    /// <summary>最近一次检测到的 Java 运行时展示列表。</summary>
+    public ObservableCollection<JavaRuntimeItem> DetectedJavaRuntimes { get; } = [];
 
     /// <summary>当前生效的游戏目录（版本安装使用该值）。</summary>
     [ObservableProperty]
@@ -77,6 +104,8 @@ public partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
     public partial VersionEntry? SelectedVersion { get; set; }
 
     [ObservableProperty]
@@ -127,8 +156,41 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial string MicrosoftSignInPrompt { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    public partial bool IsDetectingJava { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    public partial bool IsInstallingJava { get; set; }
+
+    [ObservableProperty]
+    public partial int RequiredJavaMajorVersion { get; set; }
+
+    [ObservableProperty]
+    public partial string JavaRuntimeRequirementText { get; set; } =
+        "选择版本后点击“检测并匹配 Java”解析所需运行时。";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMatchedJavaRuntimeText))]
+    public partial string MatchedJavaRuntimeText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial JavaRuntimeInfo? SelectedJavaRuntime { get; set; }
+
+    [ObservableProperty]
+    public partial int JavaInstallProgressPercent { get; set; }
+
+    [ObservableProperty]
+    public partial string JavaInstallProgressText { get; set; } = string.Empty;
+
     /// <summary>是否存在需要展示的错误提示。</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    /// <summary>是否存在 Java 匹配结论文本。</summary>
+    public bool HasMatchedJavaRuntimeText => !string.IsNullOrWhiteSpace(MatchedJavaRuntimeText);
 
     /// <summary>当前平台默认游戏目录（用于“恢复默认”）。</summary>
     public string DefaultGameDirectory => _defaultGameDirectory;
@@ -557,11 +619,231 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanMatchJavaRuntime))]
+    private async Task MatchJavaRuntimeAsync(CancellationToken cancellationToken)
+    {
+        var version = SelectedVersion;
+        if (version is null)
+        {
+            return;
+        }
+
+        IsDetectingJava = true;
+        ErrorMessage = null;
+        try
+        {
+            var requiredMajor = await ResolveRequiredJavaMajorAsync(version, cancellationToken);
+            RequiredJavaMajorVersion = requiredMajor;
+            JavaRuntimeRequirementText = $"版本 {version.Id} 需要 Java {requiredMajor}。";
+            StatusMessage = $"正在检测 Java 运行时（版本 {version.Id} 需要 Java {requiredMajor}）…";
+
+            var runtimes = await _javaRuntimeDetector.DetectAsync(GameDirectory, cancellationToken);
+            ApplyJavaDetectionResult(version, requiredMajor, runtimes);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = "已取消 Java 运行时检测。";
+        }
+        catch (OperationCanceledException)
+        {
+            ErrorMessage = "检测 Java 运行时超时，请检查网络后重试。";
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "检测 Java 运行时失败：无法连接服务器，请检查网络后重试。";
+        }
+        catch (FormatException ex)
+        {
+            ErrorMessage = $"检测 Java 运行时失败，版本详情数据格式错误：{ex.Message}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"检测 Java 运行时失败：{ex.Message}";
+        }
+        finally
+        {
+            IsDetectingJava = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDownloadJavaRuntime), IncludeCancelCommand = true)]
+    private async Task DownloadJavaRuntimeAsync(CancellationToken cancellationToken)
+    {
+        var version = SelectedVersion;
+        if (version is null)
+        {
+            return;
+        }
+
+        var requiredMajor = 0;
+        IsInstallingJava = true;
+        ErrorMessage = null;
+        JavaInstallProgressPercent = 0;
+        JavaInstallProgressText = "正在准备下载 Java 运行时…";
+
+        try
+        {
+            requiredMajor = await ResolveRequiredJavaMajorAsync(version, cancellationToken);
+            RequiredJavaMajorVersion = requiredMajor;
+            JavaRuntimeRequirementText = $"版本 {version.Id} 需要 Java {requiredMajor}。";
+            StatusMessage = $"正在准备 Java {requiredMajor} 运行时…";
+
+            var progress = new Progress<JavaRuntimeInstallProgress>(OnJavaInstallProgress);
+            var runtime = await _javaRuntimeInstaller.EnsureInstalledAsync(
+                requiredMajor,
+                GameDirectory,
+                progress,
+                cancellationToken);
+
+            JavaInstallProgressPercent = 100;
+            var runtimes = await _javaRuntimeDetector.DetectAsync(GameDirectory, cancellationToken);
+            if (!runtimes.Any(runtimeItem => string.Equals(
+                    runtimeItem.ExecutablePath,
+                    runtime.ExecutablePath,
+                    StringComparison.OrdinalIgnoreCase)))
+            {
+                runtimes = [.. runtimes, runtime];
+            }
+
+            ApplyJavaDetectionResult(version, requiredMajor, runtimes);
+            MatchedJavaRuntimeText =
+                $"Java {runtime.Version.DisplayVersion} 运行时已就绪：{runtime.ExecutablePath}";
+            StatusMessage =
+                $"Java {requiredMajor} 运行时已就绪：{runtime.Version.DisplayVersion}（{JavaRuntimeItem.GetSourceText(runtime.Source)}）。";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            JavaInstallProgressPercent = 0;
+            StatusMessage = requiredMajor > 0
+                ? $"已取消 Java {requiredMajor} 运行时下载。"
+                : "已取消 Java 运行时下载。";
+        }
+        catch (OperationCanceledException)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = "下载 Java 运行时超时，请检查网络后重试。";
+        }
+        catch (HttpRequestException)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = "下载 Java 运行时失败：无法连接下载服务器，请检查网络后重试。";
+        }
+        catch (JavaRuntimeUnavailableException ex)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = ex.Message;
+        }
+        catch (JavaRuntimeChecksumException ex)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = $"Java 运行时完整性校验失败：{ex.Message}";
+        }
+        catch (InvalidDataException ex)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = $"Java 运行时归档无效：{ex.Message}";
+        }
+        catch (FormatException ex)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = $"Java 运行时数据格式错误：{ex.Message}";
+        }
+        catch (NotSupportedException ex)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = ex.Message;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            JavaInstallProgressPercent = 0;
+            ErrorMessage = $"安装 Java 运行时失败：{ex.Message}";
+        }
+        finally
+        {
+            IsInstallingJava = false;
+            JavaInstallProgressText = string.Empty;
+        }
+    }
+
+    private bool CanMatchJavaRuntime() => !IsDetectingJava && !IsInstallingJava && SelectedVersion is not null;
+
+    private bool CanDownloadJavaRuntime() => !IsDetectingJava && !IsInstallingJava && SelectedVersion is not null;
+
+    private async Task<int> ResolveRequiredJavaMajorAsync(
+        VersionEntry version,
+        CancellationToken cancellationToken)
+    {
+        if (_requiredJavaMajors.TryGetValue(version.Id, out var cached))
+        {
+            return cached;
+        }
+
+        var metadata = await _versionMetadataSource.FetchAsync(version, cancellationToken);
+        var requiredMajor = JavaRuntimeSelector.GetRequiredMajorVersion(metadata);
+        _requiredJavaMajors[version.Id] = requiredMajor;
+        return requiredMajor;
+    }
+
+    private void ApplyJavaDetectionResult(
+        VersionEntry version,
+        int requiredMajor,
+        IReadOnlyList<JavaRuntimeInfo> runtimes)
+    {
+        RequiredJavaMajorVersion = requiredMajor;
+        JavaRuntimeRequirementText = $"版本 {version.Id} 需要 Java {requiredMajor}。";
+
+        DetectedJavaRuntimes.Clear();
+        foreach (var runtime in runtimes)
+        {
+            DetectedJavaRuntimes.Add(new JavaRuntimeItem(runtime));
+        }
+
+        var selected = JavaRuntimeSelector.Select(requiredMajor, runtimes);
+        SelectedJavaRuntime = selected;
+        if (selected is not null)
+        {
+            var sourceText = JavaRuntimeItem.GetSourceText(selected.Source);
+            MatchedJavaRuntimeText =
+                $"已匹配 Java {selected.Version.DisplayVersion}（{sourceText}）：{selected.ExecutablePath}";
+            StatusMessage = $"已为版本 {version.Id} 匹配 Java {selected.Version.DisplayVersion}（{sourceText}）。";
+        }
+        else
+        {
+            MatchedJavaRuntimeText = $"未找到 Java {requiredMajor} 运行时，可点击“下载 Java 运行时”自动安装。";
+            StatusMessage = $"已检测 {runtimes.Count} 个 Java 运行时，但没有符合版本 {version.Id} 要求的 Java {requiredMajor}。";
+        }
+    }
+
+    private void OnJavaInstallProgress(JavaRuntimeInstallProgress progress)
+    {
+        if (!IsInstallingJava)
+        {
+            return;
+        }
+
+        JavaInstallProgressPercent = Math.Clamp(progress.Percent, 0, 100);
+        JavaInstallProgressText = progress.Stage switch
+        {
+            JavaRuntimeInstallStage.Checking => "正在检查已有 Java 运行时…",
+            JavaRuntimeInstallStage.Resolving => "正在查询可下载的 Java 运行时…",
+            JavaRuntimeInstallStage.Downloading => $"正在下载 Java 运行时（{JavaInstallProgressPercent}%）…",
+            JavaRuntimeInstallStage.Verifying => "正在校验 Java 运行时归档…",
+            JavaRuntimeInstallStage.Extracting => "正在解压 Java 运行时…",
+            JavaRuntimeInstallStage.Probing => "正在验证 Java 运行时…",
+            JavaRuntimeInstallStage.Completed => "Java 运行时安装完成。",
+            _ => "正在处理 Java 运行时…",
+        };
+    }
+
     partial void OnSelectedVersionChanged(VersionEntry? value)
     {
         if (!IsLoading && value is not null)
         {
             StatusMessage = $"已加载 {Versions.Count} 个正式版，当前选择 {value.Id}。";
+            RequiredJavaMajorVersion = 0;
+            JavaRuntimeRequirementText = "点击“检测并匹配 Java”解析所选版本所需的 Java 运行时。";
+            MatchedJavaRuntimeText = string.Empty;
+            SelectedJavaRuntime = null;
         }
     }
 }

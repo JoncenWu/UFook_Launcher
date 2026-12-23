@@ -1,6 +1,7 @@
 using UFookLauncher.Core.Accounts;
 using UFookLauncher.Core.Configuration;
 using UFookLauncher.Core.Hashing;
+using UFookLauncher.Core.Java;
 using UFookLauncher.Core.Minecraft;
 using UFookLauncher.ViewModels;
 using Xunit;
@@ -566,11 +567,395 @@ public class MainViewModelTests
         Assert.Contains("permission denied", viewModel.ErrorMessage, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task JavaRuntimeCommands_AreDisabledUntilVersionSelected()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+
+        Assert.False(viewModel.MatchJavaRuntimeCommand.CanExecute(null));
+        Assert.False(viewModel.DownloadJavaRuntimeCommand.CanExecute(null));
+        Assert.Equal("选择版本后点击“检测并匹配 Java”解析所需运行时。", viewModel.JavaRuntimeRequirementText);
+
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.MatchJavaRuntimeCommand.CanExecute(null));
+        Assert.True(viewModel.DownloadJavaRuntimeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task MatchJavaRuntime_ResolvesRequirementAndSelectsManagedRuntime()
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = static (version, _) => Task.FromResult(
+                FakeVersionMetadataSource.CreateMetadata(version.Id, new JavaVersionInfo("java-runtime-delta", 21))),
+        };
+        var systemRuntime = new JavaRuntimeInfo("/usr/bin/java", JavaVersion.Parse("21.0.1"), JavaRuntimeSource.System);
+        var managedRuntime = new JavaRuntimeInfo(
+            "/managed/runtime/java-21/bin/java",
+            JavaVersion.Parse("21.0.5"),
+            JavaRuntimeSource.Managed);
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>([systemRuntime, managedRuntime]),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(metadataSource: metadataSource, javaRuntimeDetector: detector);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+        viewModel.GameDirectory = "/managed";
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(21, viewModel.RequiredJavaMajorVersion);
+        Assert.Contains("版本 1.21.4 需要 Java 21", viewModel.JavaRuntimeRequirementText, StringComparison.Ordinal);
+        Assert.Equal(1, metadataSource.TotalFetchCount);
+        Assert.Equal("/managed", detector.LastGameDirectory);
+        Assert.Equal(2, viewModel.DetectedJavaRuntimes.Count);
+        Assert.Equal("Java 21.0.1（系统）", viewModel.DetectedJavaRuntimes[0].Summary);
+        Assert.Equal("Java 21.0.5（启动器管理）", viewModel.DetectedJavaRuntimes[1].Summary);
+        Assert.Same(managedRuntime, viewModel.SelectedJavaRuntime);
+        Assert.True(viewModel.HasMatchedJavaRuntimeText);
+        Assert.Contains("已匹配 Java 21.0.5", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("启动器管理", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("/managed/runtime/java-21/bin/java", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.False(viewModel.IsDetectingJava);
+        Assert.False(viewModel.IsInstallingJava);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task MatchJavaRuntime_ReusesCachedRequirementAndRefetchesWhenVersionChanges()
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = (version, _) => Task.FromResult(FakeVersionMetadataSource.CreateMetadata(
+                version.Id,
+                new JavaVersionInfo("java-runtime", version.Id == "1.21.4" ? 21 : 17))),
+        };
+        var detector = new FakeJavaRuntimeDetector();
+        var (viewModel, _, _, _) = CreateViewModel(metadataSource: metadataSource, javaRuntimeDetector: detector);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, metadataSource.TotalFetchCount);
+        Assert.Equal(1, metadataSource.FetchCounts["1.21.4"]);
+        Assert.Equal(2, detector.DetectCount);
+
+        viewModel.SelectedVersion = viewModel.Versions.Single(version => version.Id == "1.20.6");
+
+        Assert.Equal(0, viewModel.RequiredJavaMajorVersion);
+        Assert.Equal(string.Empty, viewModel.MatchedJavaRuntimeText);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.Contains("点击“检测并匹配 Java”", viewModel.JavaRuntimeRequirementText, StringComparison.Ordinal);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(17, viewModel.RequiredJavaMajorVersion);
+        Assert.Equal(1, metadataSource.FetchCounts["1.20.6"]);
+        Assert.Equal(2, metadataSource.TotalFetchCount);
+        Assert.Equal(3, detector.DetectCount);
+    }
+
+    [Fact]
+    public async Task MatchJavaRuntime_NoMatchingRuntime_SuggestsDownload()
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = static (version, _) => Task.FromResult(
+                FakeVersionMetadataSource.CreateMetadata(version.Id, new JavaVersionInfo("java-runtime", 21))),
+        };
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = static (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>(
+                [new JavaRuntimeInfo("/usr/bin/java", JavaVersion.Parse("1.8.0_392"), JavaRuntimeSource.System)]),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(metadataSource: metadataSource, javaRuntimeDetector: detector);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(21, viewModel.RequiredJavaMajorVersion);
+        Assert.Single(viewModel.DetectedJavaRuntimes);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.Contains("未找到 Java 21 运行时", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("下载 Java 运行时", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("没有符合版本 1.21.4 要求的 Java 21", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("http", "无法连接服务器")]
+    [InlineData("timeout", "检测 Java 运行时超时")]
+    [InlineData("format", "版本详情数据格式错误")]
+    [InlineData("io", "检测 Java 运行时失败：access denied")]
+    public async Task MatchJavaRuntime_MetadataFailure_SetsMappedErrorMessage(string kind, string expected)
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = (_, _) => Task.FromException<VersionMetadata>(kind switch
+            {
+                "http" => new HttpRequestException("connection refused"),
+                "timeout" => new TaskCanceledException("timeout"),
+                "format" => new FormatException("字段 javaVersion.majorVersion 缺失。"),
+                _ => new IOException("access denied"),
+            }),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(metadataSource: metadataSource);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsDetectingJava);
+        Assert.Equal(0, viewModel.RequiredJavaMajorVersion);
+        Assert.Empty(viewModel.DetectedJavaRuntimes);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.Contains(expected, viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MatchJavaRuntime_DetectorFailure_SetsMappedErrorMessage()
+    {
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = (_, _) => Task.FromException<IReadOnlyList<JavaRuntimeInfo>>(new IOException("permission denied")),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeDetector: detector);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsDetectingJava);
+        Assert.Equal(21, viewModel.RequiredJavaMajorVersion);
+        Assert.Empty(viewModel.DetectedJavaRuntimes);
+        Assert.Contains("检测 Java 运行时失败：permission denied", viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DownloadJavaRuntime_InstallsAndRefreshesDetectedList()
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = static (version, _) => Task.FromResult(
+                FakeVersionMetadataSource.CreateMetadata(version.Id, new JavaVersionInfo("java-runtime", 21))),
+        };
+        var installed = new JavaRuntimeInfo(
+            "/managed/runtime/java-21/bin/java",
+            JavaVersion.Parse("21.0.13"),
+            JavaRuntimeSource.Managed);
+        var installer = new FakeJavaRuntimeInstaller((_, _, _, _) => Task.FromResult(installed));
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>([installed]),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(
+            metadataSource: metadataSource,
+            javaRuntimeDetector: detector,
+            javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+        viewModel.GameDirectory = "/managed";
+
+        await viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, metadataSource.TotalFetchCount);
+        Assert.Equal(1, installer.CallCount);
+        Assert.Equal(21, installer.LastMajorVersion);
+        Assert.Equal("/managed", installer.LastGameDirectory);
+        Assert.Equal(1, detector.DetectCount);
+        Assert.Equal(21, viewModel.RequiredJavaMajorVersion);
+        Assert.Contains("版本 1.21.4 需要 Java 21", viewModel.JavaRuntimeRequirementText, StringComparison.Ordinal);
+        Assert.Single(viewModel.DetectedJavaRuntimes);
+        Assert.Same(installed, viewModel.SelectedJavaRuntime);
+        Assert.Equal(100, viewModel.JavaInstallProgressPercent);
+        Assert.Equal(string.Empty, viewModel.JavaInstallProgressText);
+        Assert.Contains("已就绪", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("/managed/runtime/java-21/bin/java", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Contains("Java 21 运行时已就绪", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("启动器管理", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.IsInstallingJava);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DownloadJavaRuntime_WhenDetectorOmitsInstalledRuntime_AppendsItAndMatches()
+    {
+        var installed = new JavaRuntimeInfo(
+            "/managed/runtime/java-21/bin/java",
+            JavaVersion.Parse("21.0.13"),
+            JavaRuntimeSource.Managed);
+        var installer = new FakeJavaRuntimeInstaller((_, _, _, _) => Task.FromResult(installed));
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(21, viewModel.RequiredJavaMajorVersion);
+        Assert.Single(viewModel.DetectedJavaRuntimes);
+        Assert.Same(installed, viewModel.SelectedJavaRuntime);
+        Assert.Contains("Java 21.0.13 运行时已就绪", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DownloadJavaRuntime_ReusesRequirementResolvedByMatch()
+    {
+        var metadataSource = new FakeVersionMetadataSource
+        {
+            Handler = static (version, _) => Task.FromResult(
+                FakeVersionMetadataSource.CreateMetadata(version.Id, new JavaVersionInfo("java-runtime", 17))),
+        };
+        var installer = new FakeJavaRuntimeInstaller();
+        var detector = new FakeJavaRuntimeDetector();
+        var (viewModel, _, _, _) = CreateViewModel(
+            metadataSource: metadataSource,
+            javaRuntimeDetector: detector,
+            javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        await viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, metadataSource.TotalFetchCount);
+        Assert.Equal(1, installer.CallCount);
+        Assert.Equal(17, installer.LastMajorVersion);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("unavailable", "未找到适用于当前平台（windows/x64）的 Java 21 运行时发行版。")]
+    [InlineData("checksum", "Java 运行时完整性校验失败")]
+    [InlineData("archive", "Java 运行时归档无效")]
+    [InlineData("http", "无法连接下载服务器")]
+    [InlineData("timeout", "下载 Java 运行时超时")]
+    [InlineData("format", "Java 运行时数据格式错误")]
+    [InlineData("platform", "当前操作系统 'freebsd' 不支持自动下载 Java 运行时。")]
+    [InlineData("io", "安装 Java 运行时失败：disk full")]
+    public async Task DownloadJavaRuntime_InstallerFailure_SetsMappedErrorMessage(string kind, string expected)
+    {
+        var installer = new FakeJavaRuntimeInstaller((_, _, _, _) => Task.FromException<JavaRuntimeInfo>(kind switch
+        {
+            "unavailable" => new JavaRuntimeUnavailableException(21, "windows", "x64"),
+            "checksum" => new JavaRuntimeChecksumException("jdk-21.0.13+9", new string('a', 64), new string('b', 64)),
+            "archive" => new InvalidDataException("Java 运行时归档中未找到 Java 可执行文件。"),
+            "http" => new HttpRequestException("connection refused"),
+            "timeout" => new TaskCanceledException("timeout"),
+            "format" => new FormatException("字段 version.major 缺失或为空。"),
+            "platform" => new NotSupportedException("当前操作系统 'freebsd' 不支持自动下载 Java 运行时。"),
+            _ => new IOException("disk full"),
+        }));
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        await viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsInstallingJava);
+        Assert.Equal(0, viewModel.JavaInstallProgressPercent);
+        Assert.Equal(string.Empty, viewModel.JavaInstallProgressText);
+        Assert.Empty(viewModel.DetectedJavaRuntimes);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.Contains(expected, viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DownloadJavaRuntime_Cancel_UpdatesStatusWithoutError()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installer = new FakeJavaRuntimeInstaller(async (_, _, _, cancellationToken) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new JavaRuntimeInfo("/unused/java", JavaVersion.Parse("21"), JavaRuntimeSource.Managed);
+        });
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        var installTask = viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.IsInstallingJava);
+        Assert.False(viewModel.MatchJavaRuntimeCommand.CanExecute(null));
+        Assert.False(viewModel.DownloadJavaRuntimeCommand.CanExecute(null));
+
+        viewModel.DownloadJavaRuntimeCancelCommand.Execute(null);
+        await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.IsInstallingJava);
+        Assert.Equal(0, viewModel.JavaInstallProgressPercent);
+        Assert.Equal(string.Empty, viewModel.JavaInstallProgressText);
+        Assert.Null(viewModel.ErrorMessage);
+        Assert.Contains("已取消 Java 21 运行时下载", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(viewModel.DownloadJavaRuntimeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaRuntime_ProgressReportsStageTexts()
+    {
+        var gateDownloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateVerifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateExtracting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateProbing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installed = new JavaRuntimeInfo(
+            "/managed/runtime/java-21/bin/java",
+            JavaVersion.Parse("21.0.13"),
+            JavaRuntimeSource.Managed);
+        var installer = new FakeJavaRuntimeInstaller(async (_, _, progress, cancellationToken) =>
+        {
+            progress!.Report(new JavaRuntimeInstallProgress(40, JavaRuntimeInstallStage.Downloading));
+            await gateDownloading.Task.WaitAsync(cancellationToken);
+            progress.Report(new JavaRuntimeInstallProgress(85, JavaRuntimeInstallStage.Verifying));
+            await gateVerifying.Task.WaitAsync(cancellationToken);
+            progress.Report(new JavaRuntimeInstallProgress(90, JavaRuntimeInstallStage.Extracting));
+            await gateExtracting.Task.WaitAsync(cancellationToken);
+            progress.Report(new JavaRuntimeInstallProgress(95, JavaRuntimeInstallStage.Probing));
+            await gateProbing.Task.WaitAsync(cancellationToken);
+            return installed;
+        });
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeInstaller: installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        var installTask = viewModel.DownloadJavaRuntimeCommand.ExecuteAsync(null);
+
+        await WaitUntilAsync(() => viewModel.JavaInstallProgressText.Contains("正在下载 Java 运行时（40%）", StringComparison.Ordinal));
+        Assert.Equal(40, viewModel.JavaInstallProgressPercent);
+        gateDownloading.TrySetResult();
+
+        await WaitUntilAsync(() => viewModel.JavaInstallProgressText.Contains("正在校验 Java 运行时归档", StringComparison.Ordinal));
+        Assert.Equal(85, viewModel.JavaInstallProgressPercent);
+        gateVerifying.TrySetResult();
+
+        await WaitUntilAsync(() => viewModel.JavaInstallProgressText.Contains("正在解压 Java 运行时", StringComparison.Ordinal));
+        Assert.Equal(90, viewModel.JavaInstallProgressPercent);
+        gateExtracting.TrySetResult();
+
+        await WaitUntilAsync(() => viewModel.JavaInstallProgressText.Contains("正在验证 Java 运行时", StringComparison.Ordinal));
+        Assert.Equal(95, viewModel.JavaInstallProgressPercent);
+        gateProbing.TrySetResult();
+
+        await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(100, viewModel.JavaInstallProgressPercent);
+        Assert.Equal(string.Empty, viewModel.JavaInstallProgressText);
+        Assert.Null(viewModel.ErrorMessage);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "等待视图模型状态更新超时。");
+            await Task.Delay(10);
+        }
+    }
+
     private static (MainViewModel ViewModel, FakeInstaller Installer, FakeAccountStore AccountStore, FakeConfigStore ConfigStore) CreateViewModel(
         FakeInstaller? installer = null,
         FakeAccountStore? accountStore = null,
         FakeConfigStore? configStore = null,
-        MicrosoftAuthFlow? microsoftAuthFlow = null)
+        MicrosoftAuthFlow? microsoftAuthFlow = null,
+        FakeVersionMetadataSource? metadataSource = null,
+        FakeJavaRuntimeDetector? javaRuntimeDetector = null,
+        FakeJavaRuntimeInstaller? javaRuntimeInstaller = null)
     {
         var manifest = new VersionManifest(
             new VersionManifestLatest("1.21.4", "25w02a"),
@@ -584,7 +969,10 @@ public class MainViewModelTests
         var fakeConfigStore = configStore ?? new FakeConfigStore();
         var viewModel = new MainViewModel(
             new FakeManifestSource(manifest),
+            metadataSource ?? new FakeVersionMetadataSource(),
             fakeInstaller,
+            javaRuntimeDetector ?? new FakeJavaRuntimeDetector(),
+            javaRuntimeInstaller ?? new FakeJavaRuntimeInstaller(),
             fakeAccountStore,
             fakeConfigStore,
             microsoftAuthFlow);
@@ -768,6 +1156,95 @@ public class MainViewModelTests
             LastVersion = version;
             LastGameDirectory = gameDirectory;
             return _handler(version, gameDirectory, progress, cancellationToken);
+        }
+    }
+
+    private sealed class FakeVersionMetadataSource : IVersionMetadataSource
+    {
+        public Dictionary<string, int> FetchCounts { get; } = new(StringComparer.Ordinal);
+
+        public int TotalFetchCount { get; private set; }
+
+        public Func<VersionEntry, CancellationToken, Task<VersionMetadata>> Handler { get; set; } =
+            static (version, _) => Task.FromResult(
+                CreateMetadata(version.Id, new JavaVersionInfo("java-runtime", 21)));
+
+        public Task<VersionMetadata> FetchAsync(VersionEntry version, CancellationToken cancellationToken = default)
+        {
+            TotalFetchCount++;
+            FetchCounts[version.Id] = FetchCounts.GetValueOrDefault(version.Id) + 1;
+            return Handler(version, cancellationToken);
+        }
+
+        public static VersionMetadata CreateMetadata(string id, JavaVersionInfo? javaVersion) => new(
+            id,
+            "release",
+            "net.minecraft.client.main.Main",
+            "1.21",
+            new AssetIndexInfo(
+                "1.21",
+                new Uri("https://example.test/assets/index.json"),
+                new string('a', 40),
+                1,
+                null),
+            new DownloadInfo(
+                new Uri($"https://example.test/versions/{id}.json"),
+                new string('b', 40),
+                1,
+                null),
+            javaVersion,
+            []);
+    }
+
+    private sealed class FakeJavaRuntimeDetector : IJavaRuntimeDetector
+    {
+        public Func<string?, CancellationToken, Task<IReadOnlyList<JavaRuntimeInfo>>> Handler { get; set; } =
+            static (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>([]);
+
+        public int DetectCount { get; private set; }
+
+        public string? LastGameDirectory { get; private set; }
+
+        public Task<IReadOnlyList<JavaRuntimeInfo>> DetectAsync(
+            string? gameDirectory = null,
+            CancellationToken cancellationToken = default)
+        {
+            DetectCount++;
+            LastGameDirectory = gameDirectory;
+            return Handler(gameDirectory, cancellationToken);
+        }
+    }
+
+    private sealed class FakeJavaRuntimeInstaller : IJavaRuntimeInstaller
+    {
+        private readonly Func<int, string, IProgress<JavaRuntimeInstallProgress>?, CancellationToken, Task<JavaRuntimeInfo>> _handler;
+
+        public FakeJavaRuntimeInstaller(
+            Func<int, string, IProgress<JavaRuntimeInstallProgress>?, CancellationToken, Task<JavaRuntimeInfo>>? handler = null)
+        {
+            _handler = handler ?? (static (majorVersion, _, _, _) => Task.FromResult(
+                new JavaRuntimeInfo(
+                    $"/managed/runtime/java-{majorVersion}/bin/java",
+                    JavaVersion.Parse($"{majorVersion}.0.13"),
+                    JavaRuntimeSource.Managed)));
+        }
+
+        public int CallCount { get; private set; }
+
+        public int LastMajorVersion { get; private set; }
+
+        public string? LastGameDirectory { get; private set; }
+
+        public Task<JavaRuntimeInfo> EnsureInstalledAsync(
+            int majorVersion,
+            string gameDirectory,
+            IProgress<JavaRuntimeInstallProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            LastMajorVersion = majorVersion;
+            LastGameDirectory = gameDirectory;
+            return _handler(majorVersion, gameDirectory, progress, cancellationToken);
         }
     }
 }

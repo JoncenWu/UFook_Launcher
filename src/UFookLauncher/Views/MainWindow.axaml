@@ -98,6 +98,47 @@
                         <TextBlock Text="{Binding GameDirectorySummary}" FontSize="12" Opacity="0.6"
                                    TextWrapping="Wrap" />
                     </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Java 运行时" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <Button Content="检测并匹配 Java"
+                                    Command="{Binding MatchJavaRuntimeCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" />
+                            <Button Grid.Column="1" Content="下载 Java 运行时"
+                                    Command="{Binding DownloadJavaRuntimeCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" />
+                        </Grid>
+                        <Button Content="取消下载"
+                                Command="{Binding DownloadJavaRuntimeCancelCommand}"
+                                IsVisible="{Binding IsInstallingJava}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                        <ProgressBar Minimum="0" Maximum="100" Height="6"
+                                     Value="{Binding JavaInstallProgressPercent}"
+                                     IsVisible="{Binding IsInstallingJava}" />
+                        <TextBlock Text="{Binding JavaInstallProgressText}" FontSize="12" Opacity="0.65"
+                                   IsVisible="{Binding IsInstallingJava}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding JavaRuntimeRequirementText}" FontSize="12" Opacity="0.75"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding MatchedJavaRuntimeText}" FontSize="12" Opacity="0.75"
+                                   IsVisible="{Binding HasMatchedJavaRuntimeText}" TextWrapping="Wrap" />
+                        <ListBox ItemsSource="{Binding DetectedJavaRuntimes}"
+                                 MaxHeight="140"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:JavaRuntimeItem">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Summary}" FontSize="12" />
+                                        <TextBlock Text="{Binding ExecutablePath}" FontSize="11" Opacity="0.6"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
 

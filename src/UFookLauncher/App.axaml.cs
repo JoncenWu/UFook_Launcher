@@ -25,7 +25,16 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var versionManifestSource = new HttpVersionManifestSource(_manifestHttpClient);
+            var versionMetadataSource = new HttpVersionMetadataSource(_manifestHttpClient);
             var versionInstaller = new VersionInstallService(_downloadHttpClient);
+            var javaProbe = new ProcessJavaRuntimeProbe();
+            var javaRuntimeDetector = new SystemJavaRuntimeDetector(
+                javaProbe,
+                new SystemJavaRuntimeCandidateProvider());
+            var javaRuntimeInstaller = new JavaRuntimeInstallService(
+                _downloadHttpClient,
+                new HttpAdoptiumJavaRuntimeSource(_manifestHttpClient),
+                javaProbe);
             var accountStore = JsonAccountStore.CreateDefault();
             var configStore = JsonConfigStore.CreateDefault();
             var microsoftAuthFlow = CreateMicrosoftAuthFlow();
@@ -33,7 +42,10 @@ public partial class App : Application
             {
                 DataContext = new MainViewModel(
                     versionManifestSource,
+                    versionMetadataSource,
                     versionInstaller,
+                    javaRuntimeDetector,
+                    javaRuntimeInstaller,
                     accountStore,
                     configStore,
                     microsoftAuthFlow),
