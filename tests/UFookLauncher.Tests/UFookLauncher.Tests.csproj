@@ -17,5 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\UFookLauncher.Core\UFookLauncher.Core.csproj" />
+    <ProjectReference Include="..\..\src\UFookLauncher\UFookLauncher.csproj" />
   </ItemGroup>
 </Project>
