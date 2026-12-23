@@ -40,6 +40,10 @@
 - 应用层 `NativeLibraryExtractor`（清空重建 `versions/{id}/natives`、排除前缀、拒绝绝对路径 / 盘符 / `..` 穿越条目、缺失归档报错）与 `GameLaunchService`（校验必需文件、提取原生库、`ArgumentList` 无窗口启动 Java 进程、按行转发 stdout / stderr、返回退出码、取消时终止整个进程树）
 - 主窗口启用“启动游戏”并在运行中显示“停止游戏”与启动提示，左侧新增“游戏日志”只读区域（最近 500 行）；视图模型缓存版本详情，Microsoft 账户访问令牌缺失或 5 分钟内过期时启动前自动刷新并保存会话，覆盖缺失文件、网络、超时、格式、认证、进程与读写失败的中文错误映射，运行期间禁用重复启动、版本下载 / 切换、Java 操作与目录编辑
 - 启动相关单元测试：参数与日志解析、日志配置下载项、`GameLaunchPlanBuilder`、`NativeLibraryExtractor`、`GameLaunchService`（真实子进程、退出码、取消）与 `MainViewModel` 启动 / 停止 / 令牌刷新 / 错误映射（总计 452 项单元测试）
+- 资源索引核心类型：`AssetObject`、`AssetIndex`、`AssetIndexParser`（`objects`、`virtual`、`map_to_resources`，资源名安全路径与哈希 / 大小严格校验、哈希归一化小写）、`VersionPaths.AssetObject` / `ValidateAssetHash`、`AssetDownloadPlanBuilder`（按哈希去重的 `assets/objects/{前两位}/{hash}` 下载项与官方资源地址）、`LegacyAssetCopy` 与 `AssetLayoutPlanner`（`assets/virtual/{id}/...` 与 `resources/...` 副本计划）
+- `VersionInstallService` 集成资源对象：“下载并校验版本”先校验并解析资源索引，再把去重后的资源对象纳入同一并发下载队列（SHA-1 校验、已有文件复用、`.part` 原子替换、进度与取消），进度与结果统计包含资源索引与资源对象；新增 `LegacyAssetMapper` 为旧版索引生成虚拟资源 / `resources` 副本（SHA-1 一致跳过，否则原子替换）
+- 视图模型安装格式错误提示调整为“版本数据格式错误”，覆盖版本详情与资源索引解析错误
+- 资源索引解析、资源对象下载计划、旧版映射计划、`VersionInstallService`（含资源对象、虚拟 / resources 映射、复用、损坏修复、索引与对象校验失败）及 `LegacyAssetMapper` 单元测试（总计 525 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 
