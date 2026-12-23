@@ -20,7 +20,8 @@ jobs:
           - rid: linux-x64
             os: ubuntu-latest
           - rid: osx-arm64
-            os: macos-latest
+            # .NET 支持在 Linux 上交叉发布 macOS 产物；避免 macOS arm64 托管运行器排队或容量不足导致发布失败。
+            os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ github.ref_name }}
@@ -48,7 +49,9 @@ jobs:
 
       - name: Archive (Linux / macOS)
         if: runner.os != 'Windows'
-        run: tar -czf "ufook-launcher-${TAG}-${{ matrix.rid }}.tar.gz" -C publish .
+        run: |
+          chmod +x publish/UFookLauncher
+          tar -czf "ufook-launcher-${TAG}-${{ matrix.rid }}.tar.gz" -C publish .
 
       - name: Archive (Windows)
         if: runner.os == 'Windows'
