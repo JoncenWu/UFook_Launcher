@@ -32,7 +32,7 @@
                 <TextBlock Text="{Binding GameDirectory}" FontSize="16" TextWrapping="Wrap" />
             </StackPanel>
 
-            <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+            <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <TextBlock Text="版本清单" FontSize="14" FontWeight="SemiBold" Opacity="0.75"
                                VerticalAlignment="Center" />
@@ -44,6 +44,7 @@
                 <ListBox Grid.Row="1"
                          ItemsSource="{Binding Versions}"
                          SelectedItem="{Binding SelectedVersion, Mode=TwoWay}"
+                         IsEnabled="{Binding !IsDownloading}"
                          MinHeight="120"
                          ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <ListBox.ItemTemplate>
@@ -58,6 +59,23 @@
                                IsVisible="{Binding IsLoading}" Opacity="0.65" />
                     <TextBlock Text="{Binding ErrorMessage}" FontSize="12" FontWeight="SemiBold"
                                IsVisible="{Binding HasError}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="3" Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Button Content="下载并校验版本"
+                                Command="{Binding InstallVersionCommand}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                        <Button Grid.Column="1" Content="取消"
+                                Command="{Binding InstallVersionCancelCommand}"
+                                IsVisible="{Binding IsDownloading}" />
+                    </Grid>
+                    <ProgressBar Minimum="0" Maximum="100" Height="6"
+                                 Value="{Binding ProgressPercent}"
+                                 IsVisible="{Binding IsDownloading}" />
+                    <TextBlock Text="{Binding DownloadProgressText}" FontSize="12" Opacity="0.65"
+                               IsVisible="{Binding IsDownloading}" TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>
         </Grid>

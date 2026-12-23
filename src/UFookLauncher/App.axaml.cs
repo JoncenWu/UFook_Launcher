@@ -10,7 +10,8 @@ namespace UFookLauncher;
 
 public partial class App : Application
 {
-    private readonly HttpClient _httpClient = CreateHttpClient();
+    private readonly HttpClient _manifestHttpClient = CreateHttpClient(TimeSpan.FromSeconds(15));
+    private readonly HttpClient _downloadHttpClient = CreateHttpClient(TimeSpan.FromMinutes(10));
 
     public override void Initialize()
     {
@@ -21,22 +22,27 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var versionManifestSource = new HttpVersionManifestSource(_httpClient);
+            var versionManifestSource = new HttpVersionManifestSource(_manifestHttpClient);
+            var versionInstaller = new VersionInstallService(_downloadHttpClient);
             desktop.MainWindow = new MainWindow
             {
-                DataContext = new MainViewModel(versionManifestSource),
+                DataContext = new MainViewModel(versionManifestSource, versionInstaller),
             };
-            desktop.Exit += (_, _) => _httpClient.Dispose();
+            desktop.Exit += (_, _) =>
+            {
+                _manifestHttpClient.Dispose();
+                _downloadHttpClient.Dispose();
+            };
         }
 
         base.OnFrameworkInitializationCompleted();
     }
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateHttpClient(TimeSpan timeout)
     {
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(15),
+            Timeout = timeout,
         };
         client.DefaultRequestHeaders.TryAddWithoutValidation(
             "User-Agent",
