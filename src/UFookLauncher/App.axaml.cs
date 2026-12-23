@@ -27,6 +27,7 @@ public partial class App : Application
             var versionManifestSource = new HttpVersionManifestSource(_manifestHttpClient);
             var versionInstaller = new VersionInstallService(_downloadHttpClient);
             var accountStore = JsonAccountStore.CreateDefault();
+            var configStore = JsonConfigStore.CreateDefault();
             var microsoftAuthFlow = CreateMicrosoftAuthFlow();
             desktop.MainWindow = new MainWindow
             {
@@ -34,6 +35,7 @@ public partial class App : Application
                     versionManifestSource,
                     versionInstaller,
                     accountStore,
+                    configStore,
                     microsoftAuthFlow),
             };
             desktop.Exit += (_, _) =>

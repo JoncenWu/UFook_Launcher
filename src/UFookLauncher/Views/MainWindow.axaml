@@ -75,9 +75,28 @@
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center" />
 
-                    <StackPanel Spacing="4">
+                    <StackPanel Spacing="6">
                         <TextBlock Text="游戏目录" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
-                        <TextBlock Text="{Binding GameDirectory}" FontSize="14" TextWrapping="Wrap" />
+                        <TextBox Text="{Binding GameDirectoryInput, Mode=TwoWay}"
+                                 PlaceholderText="游戏目录绝对路径"
+                                 IsEnabled="{Binding !IsDownloading}" />
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                            <Button Content="浏览…"
+                                    Click="OnBrowseGameDirectoryClick"
+                                    IsEnabled="{Binding !IsDownloading}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" />
+                            <Button Grid.Column="1" Content="保存目录"
+                                    Command="{Binding SaveGameDirectoryCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" />
+                            <Button Grid.Column="2" Content="恢复默认"
+                                    Command="{Binding ResetGameDirectoryCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="{Binding GameDirectorySummary}" FontSize="12" Opacity="0.6"
+                                   TextWrapping="Wrap" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

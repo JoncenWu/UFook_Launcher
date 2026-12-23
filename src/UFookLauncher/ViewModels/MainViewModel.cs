@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UFookLauncher.Core;
 using UFookLauncher.Core.Accounts;
+using UFookLauncher.Core.Configuration;
 using UFookLauncher.Core.Hashing;
 using UFookLauncher.Core.Minecraft;
 using UFookLauncher.Core.Paths;
@@ -12,7 +13,7 @@ namespace UFookLauncher.ViewModels;
 
 /// <summary>
 /// 主窗口视图模型：展示环境信息，获取与选择 Minecraft 正式版，下载校验所选版本文件，
-/// 以及管理离线 / Microsoft 账户登录。
+/// 管理离线 / Microsoft 账户登录，以及加载与保存启动器配置（游戏目录）。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
 {
@@ -21,42 +22,58 @@ public partial class MainViewModel : ViewModelBase
     private readonly IVersionManifestSource _versionManifestSource;
     private readonly IVersionInstaller _versionInstaller;
     private readonly IAccountStore _accountStore;
+    private readonly IConfigStore _configStore;
     private readonly MicrosoftAuthFlow? _microsoftAuthFlow;
+    private readonly string _defaultGameDirectory;
 
     /// <summary>供 XAML 设计时预览使用的无参构造函数；不会发起网络请求。</summary>
     public MainViewModel()
         : this(
             new HttpVersionManifestSource(new HttpClient()),
             new VersionInstallService(new HttpClient()),
-            JsonAccountStore.CreateDefault())
+            JsonAccountStore.CreateDefault(),
+            JsonConfigStore.CreateDefault())
     {
     }
 
-    /// <summary>创建主窗口视图模型并注入版本清单数据源、版本安装器与账户依赖。</summary>
+    /// <summary>创建主窗口视图模型并注入版本清单数据源、版本安装器、账户与配置依赖。</summary>
     /// <param name="versionManifestSource">版本清单数据源。</param>
     /// <param name="versionInstaller">版本文件安装器。</param>
     /// <param name="accountStore">账户会话存储。</param>
+    /// <param name="configStore">启动器配置存储。</param>
     /// <param name="microsoftAuthFlow">Microsoft 登录流程；未配置客户端 ID 时为 <see langword="null"/>。</param>
     public MainViewModel(
         IVersionManifestSource versionManifestSource,
         IVersionInstaller versionInstaller,
         IAccountStore accountStore,
+        IConfigStore configStore,
         MicrosoftAuthFlow? microsoftAuthFlow = null)
     {
         ArgumentNullException.ThrowIfNull(versionManifestSource);
         ArgumentNullException.ThrowIfNull(versionInstaller);
         ArgumentNullException.ThrowIfNull(accountStore);
+        ArgumentNullException.ThrowIfNull(configStore);
         _versionManifestSource = versionManifestSource;
         _versionInstaller = versionInstaller;
         _accountStore = accountStore;
+        _configStore = configStore;
         _microsoftAuthFlow = microsoftAuthFlow;
+        _defaultGameDirectory = GameDirectoryResolver.ResolveForCurrentUser();
+        GameDirectory = _defaultGameDirectory;
+        GameDirectoryInput = _defaultGameDirectory;
     }
 
     /// <summary>已加载的正式版版本条目，保持清单原始顺序。</summary>
     public ObservableCollection<VersionEntry> Versions { get; } = [];
 
+    /// <summary>当前生效的游戏目录（版本安装使用该值）。</summary>
     [ObservableProperty]
-    public partial string GameDirectory { get; set; } = GameDirectoryResolver.ResolveForCurrentUser();
+    [NotifyPropertyChangedFor(nameof(GameDirectorySummary))]
+    public partial string GameDirectory { get; set; } = string.Empty;
+
+    /// <summary>游戏目录输入框的编辑缓冲；保存并通过校验后才更新生效目录。</summary>
+    [ObservableProperty]
+    public partial string GameDirectoryInput { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
@@ -69,6 +86,8 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LoadVersionsCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ResetGameDirectoryCommand))]
     public partial bool IsDownloading { get; set; }
 
     [ObservableProperty]
@@ -110,6 +129,12 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>是否存在需要展示的错误提示。</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    /// <summary>当前平台默认游戏目录（用于“恢复默认”）。</summary>
+    public string DefaultGameDirectory => _defaultGameDirectory;
+
+    /// <summary>当前生效游戏目录的展示文本。</summary>
+    public string GameDirectorySummary => $"当前生效：{GameDirectory}";
 
     /// <summary>当前是否已登录账户。</summary>
     public bool HasAccount => CurrentAccount is not null;
@@ -266,6 +291,103 @@ public partial class MainViewModel : ViewModelBase
         DownloadProgressText =
             $"正在下载并校验（{progress.CompletedItems}/{progress.TotalItems}）：{progress.RelativePath}";
     }
+
+    [RelayCommand]
+    private async Task LoadConfigAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var config = await _configStore.LoadAsync(cancellationToken);
+            if (config is null)
+            {
+                return;
+            }
+
+            GameDirectory = config.GameDirectory;
+            GameDirectoryInput = config.GameDirectory;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 调用方取消加载时保持当前游戏目录。
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"读取启动器配置失败，已使用默认游戏目录：{ex.Message}";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditGameDirectory))]
+    private async Task SaveGameDirectoryAsync(CancellationToken cancellationToken)
+    {
+        if (!GameDirectoryPath.TryNormalize(GameDirectoryInput, out var normalized, out var error))
+        {
+            ErrorMessage = error;
+            StatusMessage = "游戏目录未保存：路径无效。";
+            return;
+        }
+
+        ErrorMessage = null;
+        try
+        {
+            var config = new LauncherConfig(normalized);
+            await _configStore.SaveAsync(config, cancellationToken);
+            GameDirectory = config.GameDirectory;
+            GameDirectoryInput = config.GameDirectory;
+            StatusMessage = $"游戏目录已设置为 {config.GameDirectory}。";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = "已取消保存游戏目录。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"保存启动器配置失败：{ex.Message}";
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditGameDirectory))]
+    private async Task ResetGameDirectoryAsync(CancellationToken cancellationToken)
+    {
+        ErrorMessage = null;
+        try
+        {
+            var config = new LauncherConfig(_defaultGameDirectory);
+            await _configStore.SaveAsync(config, cancellationToken);
+            GameDirectory = config.GameDirectory;
+            GameDirectoryInput = config.GameDirectory;
+            StatusMessage = $"已恢复默认游戏目录 {config.GameDirectory}。";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = "已取消恢复默认游戏目录。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"保存启动器配置失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>填入目录选择器返回的本地路径（仅更新输入框，需保存后生效）。</summary>
+    /// <param name="path">所选目录的本地路径；为空时忽略。</param>
+    public void ApplyPickedGameDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        GameDirectoryInput = path;
+        StatusMessage = "已选择游戏目录，点击“保存目录”后生效。";
+    }
+
+    /// <summary>记录打开系统目录选择器失败的原因。</summary>
+    /// <param name="message">失败原因。</param>
+    public void ReportGameDirectoryPickerError(string message)
+    {
+        ErrorMessage = $"选择游戏目录失败：{message}";
+    }
+
+    private bool CanEditGameDirectory() => !IsDownloading;
 
     [RelayCommand]
     private async Task LoadAccountAsync(CancellationToken cancellationToken)

@@ -1,4 +1,5 @@
 using UFookLauncher.Core.Accounts;
+using UFookLauncher.Core.Configuration;
 using UFookLauncher.Core.Hashing;
 using UFookLauncher.Core.Minecraft;
 using UFookLauncher.ViewModels;
@@ -11,7 +12,7 @@ public class MainViewModelTests
     [Fact]
     public async Task LoadVersions_FiltersReleasesAndSelectsLatestRelease()
     {
-        var (viewModel, _, _) = CreateViewModel();
+        var (viewModel, _, _, _) = CreateViewModel();
 
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
@@ -25,7 +26,7 @@ public class MainViewModelTests
     [Fact]
     public async Task InstallCommand_IsDisabledUntilVersionSelected()
     {
-        var (viewModel, _, _) = CreateViewModel();
+        var (viewModel, _, _, _) = CreateViewModel();
 
         Assert.False(viewModel.InstallVersionCommand.CanExecute(null));
 
@@ -39,7 +40,8 @@ public class MainViewModelTests
     {
         var installer = new FakeInstaller(static (version, _, _, _) =>
             Task.FromResult(new VersionInstallResult(version.Id, 2, 3, 1234)));
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
+        viewModel.GameDirectory = "game-dir";
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -63,7 +65,7 @@ public class MainViewModelTests
                 "versions/1.21.4/1.21.4.jar",
                 new string('a', 40),
                 new string('b', 40))));
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -80,7 +82,7 @@ public class MainViewModelTests
     {
         var installer = new FakeInstaller(static (_, _, _, _) =>
             Task.FromException<VersionInstallResult>(new HttpRequestException("connection refused")));
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -95,7 +97,7 @@ public class MainViewModelTests
     {
         var installer = new FakeInstaller(static (_, _, _, _) =>
             Task.FromException<VersionInstallResult>(new FormatException("字段 id 缺失或为空。")));
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -110,7 +112,7 @@ public class MainViewModelTests
     {
         var installer = new FakeInstaller(static (_, _, _, _) =>
             Task.FromException<VersionInstallResult>(new IOException("磁盘空间不足")));
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -130,7 +132,7 @@ public class MainViewModelTests
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return new VersionInstallResult("unused", 0, 0, 0);
         });
-        var (viewModel, _, _) = CreateViewModel(installer);
+        var (viewModel, _, _, _) = CreateViewModel(installer);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
 
         var installTask = viewModel.InstallVersionCommand.ExecuteAsync(null);
@@ -156,7 +158,7 @@ public class MainViewModelTests
         {
             Session = AccountSession.CreateOffline(OfflineAccount.CreateProfile("Steve")),
         };
-        var (viewModel, _, _) = CreateViewModel(accountStore: store);
+        var (viewModel, _, _, _) = CreateViewModel(accountStore: store);
 
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
 
@@ -172,7 +174,7 @@ public class MainViewModelTests
     [Fact]
     public async Task LoadAccount_NoSavedSession_RemainsSignedOut()
     {
-        var (viewModel, _, _) = CreateViewModel();
+        var (viewModel, _, _, _) = CreateViewModel();
 
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
 
@@ -186,7 +188,7 @@ public class MainViewModelTests
     public async Task LoadAccount_StoreFailure_SetsErrorMessage()
     {
         var store = new FakeAccountStore { LoadException = new IOException("access denied") };
-        var (viewModel, _, _) = CreateViewModel(accountStore: store);
+        var (viewModel, _, _, _) = CreateViewModel(accountStore: store);
 
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
 
@@ -198,7 +200,7 @@ public class MainViewModelTests
     [Fact]
     public async Task SignInOffline_ValidUsername_SavesAndSignsIn()
     {
-        var (viewModel, _, store) = CreateViewModel();
+        var (viewModel, _, store, _) = CreateViewModel();
 
         viewModel.OfflineUsername = "Steve";
         await viewModel.SignInOfflineCommand.ExecuteAsync(null);
@@ -220,7 +222,7 @@ public class MainViewModelTests
     [Fact]
     public async Task SignInOffline_InvalidUsername_SetsValidationErrorWithoutSaving()
     {
-        var (viewModel, _, store) = CreateViewModel();
+        var (viewModel, _, store, _) = CreateViewModel();
         viewModel.OfflineUsername = "ab";
 
         await viewModel.SignInOfflineCommand.ExecuteAsync(null);
@@ -235,7 +237,7 @@ public class MainViewModelTests
     public async Task SignInOffline_SaveFailure_StillSignsInAndReportsError()
     {
         var store = new FakeAccountStore { SaveException = new IOException("disk full") };
-        var (viewModel, _, _) = CreateViewModel(accountStore: store);
+        var (viewModel, _, _, _) = CreateViewModel(accountStore: store);
         viewModel.OfflineUsername = "Steve";
 
         await viewModel.SignInOfflineCommand.ExecuteAsync(null);
@@ -253,7 +255,7 @@ public class MainViewModelTests
         {
             Session = AccountSession.CreateOffline(OfflineAccount.CreateProfile("Steve")),
         };
-        var (viewModel, _, _) = CreateViewModel(accountStore: store);
+        var (viewModel, _, _, _) = CreateViewModel(accountStore: store);
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
         Assert.True(viewModel.SignOutCommand.CanExecute(null));
 
@@ -270,7 +272,7 @@ public class MainViewModelTests
     [Fact]
     public async Task SignInMicrosoft_NotConfigured_SetsConfigurationError()
     {
-        var (viewModel, _, store) = CreateViewModel();
+        var (viewModel, _, store, _) = CreateViewModel();
 
         await viewModel.SignInMicrosoftCommand.ExecuteAsync(null);
 
@@ -284,7 +286,7 @@ public class MainViewModelTests
     {
         var transport = new FakeMicrosoftTransport();
         var flow = new MicrosoftAuthFlow(transport, new MicrosoftAuthOptions("client-id"));
-        var (viewModel, _, store) = CreateViewModel(microsoftAuthFlow: flow);
+        var (viewModel, _, store, _) = CreateViewModel(microsoftAuthFlow: flow);
 
         await viewModel.SignInMicrosoftCommand.ExecuteAsync(null);
 
@@ -316,7 +318,7 @@ public class MainViewModelTests
             },
         };
         var flow = new MicrosoftAuthFlow(transport, new MicrosoftAuthOptions("client-id"));
-        var (viewModel, _, store) = CreateViewModel(microsoftAuthFlow: flow);
+        var (viewModel, _, store, _) = CreateViewModel(microsoftAuthFlow: flow);
 
         var signInTask = viewModel.SignInMicrosoftCommand.ExecuteAsync(null);
         await pollStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -350,7 +352,7 @@ public class MainViewModelTests
                 new MicrosoftAuthException(MicrosoftAuthErrorCodes.ExpiredToken, "设备码已过期。")),
         };
         var flow = new MicrosoftAuthFlow(transport, new MicrosoftAuthOptions("client-id"));
-        var (viewModel, _, store) = CreateViewModel(microsoftAuthFlow: flow);
+        var (viewModel, _, store, _) = CreateViewModel(microsoftAuthFlow: flow);
 
         await viewModel.SignInMicrosoftCommand.ExecuteAsync(null);
 
@@ -371,7 +373,7 @@ public class MainViewModelTests
                 new TaskCanceledException("timeout")),
         };
         var flow = new MicrosoftAuthFlow(transport, new MicrosoftAuthOptions("client-id"));
-        var (viewModel, _, _) = CreateViewModel(microsoftAuthFlow: flow);
+        var (viewModel, _, _, _) = CreateViewModel(microsoftAuthFlow: flow);
 
         await viewModel.SignInMicrosoftCommand.ExecuteAsync(null);
 
@@ -379,9 +381,195 @@ public class MainViewModelTests
         Assert.Null(viewModel.CurrentAccount);
     }
 
-    private static (MainViewModel ViewModel, FakeInstaller Installer, FakeAccountStore AccountStore) CreateViewModel(
+    [Fact]
+    public async Task LoadConfig_AppliesSavedGameDirectoryToActiveAndInput()
+    {
+        var saved = CreateAbsolutePath("ufook-saved-game");
+        var configStore = new FakeConfigStore { Config = new LauncherConfig(saved) };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+
+        await viewModel.LoadConfigCommand.ExecuteAsync(null);
+
+        Assert.Equal(saved, viewModel.GameDirectory);
+        Assert.Equal(saved, viewModel.GameDirectoryInput);
+        Assert.Equal($"当前生效：{saved}", viewModel.GameDirectorySummary);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LoadConfig_NoSavedConfig_KeepsDefaultGameDirectory()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+        var defaultDirectory = viewModel.DefaultGameDirectory;
+
+        Assert.Equal(defaultDirectory, viewModel.GameDirectory);
+        Assert.Equal(defaultDirectory, viewModel.GameDirectoryInput);
+
+        await viewModel.LoadConfigCommand.ExecuteAsync(null);
+
+        Assert.Equal(defaultDirectory, viewModel.GameDirectory);
+        Assert.Equal(defaultDirectory, viewModel.GameDirectoryInput);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LoadConfig_StoreFailure_SetsErrorMessageAndKeepsDefault()
+    {
+        var configStore = new FakeConfigStore { LoadException = new IOException("access denied") };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+        var defaultDirectory = viewModel.DefaultGameDirectory;
+
+        await viewModel.LoadConfigCommand.ExecuteAsync(null);
+
+        Assert.Equal(defaultDirectory, viewModel.GameDirectory);
+        Assert.Equal(defaultDirectory, viewModel.GameDirectoryInput);
+        Assert.Contains("读取启动器配置失败", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("access denied", viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveGameDirectory_ValidInput_NormalizesAndPersistsConfig()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        var target = CreateAbsolutePath("ufook-new-game");
+
+        viewModel.GameDirectoryInput = $"  {target}{Path.DirectorySeparatorChar}  ";
+        await viewModel.SaveGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.Equal(target, configStore.Config.GameDirectory);
+        Assert.Equal(target, viewModel.GameDirectory);
+        Assert.Equal(target, viewModel.GameDirectoryInput);
+        Assert.Equal($"当前生效：{target}", viewModel.GameDirectorySummary);
+        Assert.Contains("游戏目录已设置为", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveGameDirectory_InvalidInput_DoesNotSaveOrChangeActiveDirectory()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        var activeBefore = viewModel.GameDirectory;
+
+        viewModel.GameDirectoryInput = Path.Combine("relative", "game");
+        await viewModel.SaveGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Null(configStore.Config);
+        Assert.Equal(activeBefore, viewModel.GameDirectory);
+        Assert.Contains("绝对路径", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("未保存", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveGameDirectory_StoreFailure_KeepsActiveDirectoryAndKeepsInput()
+    {
+        var configStore = new FakeConfigStore { SaveException = new IOException("disk full") };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+        var activeBefore = viewModel.GameDirectory;
+        var target = CreateAbsolutePath("ufook-failed-game");
+
+        viewModel.GameDirectoryInput = target;
+        await viewModel.SaveGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Equal(activeBefore, viewModel.GameDirectory);
+        Assert.Equal(target, viewModel.GameDirectoryInput);
+        Assert.Contains("保存启动器配置失败", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("disk full", viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ResetGameDirectory_RestoresDefaultAndPersists()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        var defaultDirectory = viewModel.DefaultGameDirectory;
+        viewModel.GameDirectoryInput = CreateAbsolutePath("ufook-custom-game");
+
+        await viewModel.ResetGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.Equal(defaultDirectory, configStore.Config.GameDirectory);
+        Assert.Equal(defaultDirectory, viewModel.GameDirectory);
+        Assert.Equal(defaultDirectory, viewModel.GameDirectoryInput);
+        Assert.Contains("已恢复默认游戏目录", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ResetGameDirectory_StoreFailure_KeepsActiveDirectoryAndSetsError()
+    {
+        var configStore = new FakeConfigStore { SaveException = new IOException("read-only") };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+        var activeBefore = viewModel.GameDirectory;
+        viewModel.GameDirectoryInput = CreateAbsolutePath("ufook-custom-game");
+
+        await viewModel.ResetGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Equal(activeBefore, viewModel.GameDirectory);
+        Assert.Contains("保存启动器配置失败", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("read-only", viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GameDirectoryCommands_DisabledWhileDownloading()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installer = new FakeInstaller(async (_, _, _, cancellationToken) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new VersionInstallResult("unused", 0, 0, 0);
+        });
+        var (viewModel, _, _, _) = CreateViewModel(installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.SaveGameDirectoryCommand.CanExecute(null));
+        Assert.True(viewModel.ResetGameDirectoryCommand.CanExecute(null));
+
+        var installTask = viewModel.InstallVersionCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.SaveGameDirectoryCommand.CanExecute(null));
+        Assert.False(viewModel.ResetGameDirectoryCommand.CanExecute(null));
+
+        viewModel.InstallVersionCancelCommand.Execute(null);
+        await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.SaveGameDirectoryCommand.CanExecute(null));
+        Assert.True(viewModel.ResetGameDirectoryCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ApplyPickedGameDirectory_UpdatesInputOnlyUntilSaved()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+        var activeBefore = viewModel.GameDirectory;
+        var picked = CreateAbsolutePath("ufook-picked-game");
+
+        viewModel.ApplyPickedGameDirectory(picked);
+
+        Assert.Equal(picked, viewModel.GameDirectoryInput);
+        Assert.Equal(activeBefore, viewModel.GameDirectory);
+        Assert.Contains("保存目录", viewModel.StatusMessage, StringComparison.Ordinal);
+
+        viewModel.ApplyPickedGameDirectory("   ");
+
+        Assert.Equal(picked, viewModel.GameDirectoryInput);
+
+        viewModel.ReportGameDirectoryPickerError("permission denied");
+
+        Assert.Contains("选择游戏目录失败", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("permission denied", viewModel.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    private static (MainViewModel ViewModel, FakeInstaller Installer, FakeAccountStore AccountStore, FakeConfigStore ConfigStore) CreateViewModel(
         FakeInstaller? installer = null,
         FakeAccountStore? accountStore = null,
+        FakeConfigStore? configStore = null,
         MicrosoftAuthFlow? microsoftAuthFlow = null)
     {
         var manifest = new VersionManifest(
@@ -393,15 +581,20 @@ public class MainViewModelTests
             ]);
         var fakeInstaller = installer ?? new FakeInstaller();
         var fakeAccountStore = accountStore ?? new FakeAccountStore();
+        var fakeConfigStore = configStore ?? new FakeConfigStore();
         var viewModel = new MainViewModel(
             new FakeManifestSource(manifest),
             fakeInstaller,
             fakeAccountStore,
-            microsoftAuthFlow)
-        {
-            GameDirectory = "game-dir",
-        };
-        return (viewModel, fakeInstaller, fakeAccountStore);
+            fakeConfigStore,
+            microsoftAuthFlow);
+        return (viewModel, fakeInstaller, fakeAccountStore, fakeConfigStore);
+    }
+
+    private static string CreateAbsolutePath(string leaf)
+    {
+        var path = Path.Combine(Path.GetTempPath(), leaf);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     }
 
     private static VersionEntry CreateEntry(string id, string type)
@@ -420,6 +613,34 @@ public class MainViewModelTests
     {
         public Task<VersionManifest> FetchAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(manifest);
+    }
+
+    private sealed class FakeConfigStore : IConfigStore
+    {
+        public LauncherConfig? Config { get; set; }
+
+        public int SaveCount { get; private set; }
+
+        public Exception? LoadException { get; set; }
+
+        public Exception? SaveException { get; set; }
+
+        public Task<LauncherConfig?> LoadAsync(CancellationToken cancellationToken = default) =>
+            LoadException is null
+                ? Task.FromResult(Config)
+                : Task.FromException<LauncherConfig?>(LoadException);
+
+        public Task SaveAsync(LauncherConfig config, CancellationToken cancellationToken = default)
+        {
+            if (SaveException is not null)
+            {
+                return Task.FromException(SaveException);
+            }
+
+            Config = config;
+            SaveCount++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeAccountStore : IAccountStore
