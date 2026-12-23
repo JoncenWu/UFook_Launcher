@@ -19,7 +19,7 @@
                            │ 项目引用
 ┌──────────────────────────▼──────────────────────┐
 │  src/UFookLauncher.Core（核心库，无 UI 依赖）     │
-│  LauncherInfo · Minecraft/ · Paths/ · Hashing/ · （规划模块）  │
+│  LauncherInfo · Minecraft/ · Paths/ · Hashing/ · Accounts/  │
 └─────────────────────────────────────────────────┘
                            ▲
                            │ 项目引用
@@ -31,15 +31,20 @@
 ### `src/UFookLauncher`（表现层）
 
 - 入口：`Program.cs` 配置 Avalonia 应用构建器（平台探测、Inter 字体、开发者工具）。
-- 组合根：`App.axaml.cs` 创建两个复用的 `HttpClient`（清单获取约 15 秒超时、文件下载约 10 分钟超时），
-  注入 `HttpVersionManifestSource`、`VersionInstallService` 与 `MainViewModel` 后创建主窗口，
-  退出时一并释放。
-- 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑；主窗口提供版本清单加载与
-  选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示。
+- 组合根：`App.axaml.cs` 创建三个复用的 `HttpClient`（清单获取约 15 秒、文件下载约 10 分钟、
+  账户认证约 30 秒超时），注入 `HttpVersionManifestSource`、`VersionInstallService`、
+  `JsonAccountStore`、可选的 `MicrosoftAuthFlow`（客户端 ID 取自环境变量
+  `UFOOKLAUNCHER_MS_CLIENT_ID`，未配置时为 `null`）与 `MainViewModel` 后创建主窗口，退出时一并释放。
+- 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑；主窗口左侧提供账户区域
+  （当前账户、离线用户名输入与登录、微软登录 / 取消及设备码提示、退出账户），右侧提供版本清单加载与
+  选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示；窗口打开时触发已保存账户恢复。
 - 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）。
 - 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
   `Services/VersionInstallService` 实现版本文件安装：复用已校验文件、并发下载并流式计算 SHA-1、
-  临时文件校验通过后原子替换，支持进度回报与取消。
+  临时文件校验通过后原子替换，支持进度回报与取消；
+  `Services/JsonAccountStore` 将当前账户会话以版本化 JSON 存入用户应用数据目录（临时文件原子替换、
+  Unix `0600`、损坏文件视为未登录）；`Services/HttpMicrosoftAuthTransport` 实现设备码、令牌轮询 /
+  刷新、Xbox Live、XSTS、Minecraft 登录与档案获取各步骤的 HTTP 请求与严格响应解析。
 - `ViewLocator`：按命名约定将 `XxxViewModel` 映射到 `XxxView`（供后续页面导航使用）。
 
 ### `src/UFookLauncher.Core`（核心库）
@@ -61,6 +66,10 @@
 | `UFookLauncher.Core.Minecraft` | `IVersionInstaller`、`VersionInstallProgress`、`VersionInstallResult` | 版本文件安装抽象及进度 / 结果模型 |
 | `UFookLauncher.Core.Hashing` | `Sha1Hash`、`HashMismatchException` | SHA-1 计算、比较、十六进制校验与校验失败异常 |
 | `UFookLauncher.Core.Paths` | `GameDirectoryResolver`、`OperatingSystemKind` | 按平台推导默认游戏目录 |
+| `UFookLauncher.Core.Accounts` | `AccountKind`、`PlayerProfile`、`AccountSession`、`OfflineAccount` | 账户类型、玩家档案、会话模型、离线用户名校验与 Java 兼容离线 UUID |
+| `UFookLauncher.Core.Accounts` | `AccountSessionJson`、`IAccountStore` | 带版本号的会话 JSON 协议（严格校验、源生成）与存储抽象 |
+| `UFookLauncher.Core.Accounts` | `MicrosoftAuthOptions`、`MicrosoftAuthEndpoints`、`DeviceCodeChallenge`、`MicrosoftTokenPollResult`、`XboxLiveToken`、`XboxXstsToken`、`MinecraftAccessToken`、`MicrosoftAuthException` | Microsoft 设备码认证配置、端点、响应模型与错误类型 |
+| `UFookLauncher.Core.Accounts` | `IMicrosoftAuthTransport`、`MicrosoftAuthFlow` | 认证步骤传输抽象与设备码轮询 / 刷新编排（HTTP 实现位于应用层） |
 
 依赖规则：
 
@@ -71,10 +80,11 @@
 
 ### `tests/UFookLauncher.Tests`（测试）
 
-- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`，应用层对应 `Services/`、`ViewModels/`。
+- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`、`Accounts/`，应用层对应 `Services/`、`ViewModels/`。
 - 使用 xUnit，通过 `[Theory]` + `[InlineData]` / `[MemberData]` 覆盖边界条件。
 - 除引用 `UFookLauncher.Core` 外，同时引用 `UFookLauncher` 以覆盖应用层服务与视图模型；
-  HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，安装测试使用临时目录，不访问真实网络与用户环境。
+  HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，安装测试使用临时目录，认证流程使用内存伪传输，
+  不访问真实网络与用户环境。
 
 ## 关键决策
 
@@ -90,6 +100,10 @@
 | 并发下载 | `Parallel.ForEachAsync`（默认 4 并发） | 库文件较多时缩短总耗时，并发上限可控且支持取消 |
 | 下载客户端 | 组合根独立 `HttpClient`（约 10 分钟超时） | 清单获取的 15 秒超时不误伤客户端等大文件，两者共用一个实例复用连接 |
 | 已存在文件 | SHA-1 匹配即复用，缺失或损坏项按需下载 | 支持失败重试与增量补齐，避免重复下载 |
+| 离线账户 UUID | `MD5("OfflinePlayer:" + 用户名)`，写入版本 3 与 RFC 4122 变体位 | 与 Java `UUID.nameUUIDFromBytes` 完全一致，离线服务器可识别同一玩家 |
+| Microsoft 登录方式 | OAuth 2.0 设备码流程，客户端 ID 由环境变量 `UFOOKLAUNCHER_MS_CLIENT_ID` 提供 | 无需内嵌 WebView 或本地回调端口，跨平台实现简单；客户端 ID 不随仓库分发 |
+| 认证层职责划分 | 核心层纯逻辑编排 + 应用层 HTTP 传输 | 与 M1 / M2 的“核心纯逻辑 + 应用层 I/O”保持一致，流程可离线测试 |
+| 会话存储 | 版本化 JSON + 临时文件原子替换 + Unix `0600` / Windows 用户目录 ACL | 不引入平台凭据库依赖；损坏文件视为未登录；后续可替换 `IAccountStore` 实现 |
 
 ## 后续模块规划
 
@@ -107,7 +121,7 @@
 - [ ] 游戏目录设置界面与配置持久化
 - [x] 版本清单获取与版本选择
 - [x] 下载器与完整性校验（客户端、库文件与资源索引）
-- [ ] 离线 / 微软账户登录
+- [x] 离线 / 微软账户登录
 - [ ] Java 运行时检测与下载
 - [ ] 启动 Minecraft 并显示游戏日志
 - [ ] 首次正式版本发布（v0.1.0）

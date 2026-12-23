@@ -20,6 +20,12 @@
 - 应用层 `VersionInstallService`：复用已通过校验的本地文件、缺失或损坏文件并发下载（默认 4 并发）、流式 SHA-1 校验、`*.part` 临时文件校验通过后原子替换、进度回报与取消；组合根新增独立下载 `HttpClient`（约 10 分钟超时、`User-Agent`）
 - 主窗口下载校验功能：“下载并校验版本”按钮、取消按钮、进度条与进度文本；下载期间禁用版本切换与清单刷新，并针对超时、网络失败、完整性校验失败、数据格式错误与写入失败提供中文提示
 - 版本详情解析器、规则求值、下载计划、SHA-1、`VersionInstallService`（哈希不符、非 2xx、取消、复用、损坏重下、并发上限）与 `MainViewModel` 命令测试（总计 117 项单元测试）
+- 账户核心模型 `AccountKind`、`PlayerProfile`、`AccountSession`、`OfflineAccount`：离线用户名规则（3–16 位字母、数字或下划线）与与 Java 一致的离线 UUID 派生（MD5 + 版本 3 / RFC 4122 变体位）
+- 版本化会话 JSON 协议 `AccountSessionJson` 与存储抽象 `IAccountStore`（严格字段与不变量校验、`System.Text.Json` 源生成）
+- Microsoft 设备码认证：`MicrosoftAuthOptions`、`MicrosoftAuthEndpoints`、设备码与令牌模型、`IMicrosoftAuthTransport`、`MicrosoftAuthFlow`（轮询退避、刷新令牌、Xbox Live → XSTS → Minecraft 登录 → 档案）与 `MicrosoftAuthException`（OAuth / `XErr` 错误码）
+- 应用层 `JsonAccountStore`（临时文件原子替换、Unix `0600`、损坏文件视为未登录）与 `HttpMicrosoftAuthTransport`（各步骤请求构造、响应校验、OAuth 错误与 `XErr` 映射）
+- 组合根新增约 30 秒超时的认证 `HttpClient` 与 `UFOOKLAUNCHER_MS_CLIENT_ID` 客户端 ID 配置；主窗口账户区域（当前账户、离线登录、微软设备码登录 / 取消与提示、退出账户）及启动时账户恢复
+- 离线账户、会话 JSON、Microsoft 认证流程、账户存储、HTTP 传输与视图模型账户命令测试（总计 214 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 

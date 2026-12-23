@@ -18,8 +18,8 @@
 UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于 Avalonia 与 .NET 构建，目标是在 Windows、macOS 与 Linux 上提供一致的游戏管理体验。
 
 > **当前状态：早期开发阶段。** 仓库已包含 Avalonia + MVVM 应用骨架、核心领域逻辑与测试基础设施，
-> 以及版本清单获取、版本选择与客户端 / 库文件 / 资源索引的下载校验；资源对象文件、账户认证、
-> Java 运行时与游戏进程启动等尚未实现，详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
+> 以及版本清单获取、版本选择、客户端 / 库文件 / 资源索引的下载校验与离线 / Microsoft 账户登录；
+> 资源对象文件、Java 运行时与游戏进程启动等尚未实现，详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
 
 ## 功能状态
 
@@ -31,7 +31,8 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 | 版本清单获取与解析 | ✅ 已完成 |
 | 版本依赖下载与完整性校验（版本详情、客户端、库文件、资源索引） | ✅ 已完成（SHA-1 校验、并发下载、进度与取消） |
 | 资源对象文件下载（`assets/objects`） | 🚧 规划中 |
-| 微软 / 离线账户认证 | 🚧 规划中 |
+| 离线账户（用户名校验、离线 UUID 与本地会话） | ✅ 已完成 |
+| Microsoft 账户（设备码 OAuth、令牌刷新与本地会话存储） | ✅ 已完成（需配置客户端 ID） |
 | Java 运行时探测与管理 | 🚧 规划中 |
 | 游戏进程启动与日志转发 | 🚧 规划中 |
 
@@ -80,6 +81,26 @@ cd ufook-launcher
 dotnet restore
 dotnet run --project src/UFookLauncher
 ```
+
+### 启用 Microsoft 登录（可选）
+
+Microsoft 账户登录采用 OAuth 2.0 设备码流程，需要自备 Azure 应用注册的公共客户端 ID
+（支持个人 Microsoft 账户并启用公共客户端流，作用域 `XboxLive.signin offline_access`），
+通过环境变量 `UFOOKLAUNCHER_MS_CLIENT_ID` 提供；未配置时界面仍可使用离线账户。
+
+```powershell
+# Windows PowerShell
+$env:UFOOKLAUNCHER_MS_CLIENT_ID = "你的客户端 ID"
+dotnet run --project src/UFookLauncher
+```
+
+```bash
+# Linux / macOS
+UFOOKLAUNCHER_MS_CLIENT_ID="你的客户端 ID" dotnet run --project src/UFookLauncher
+```
+
+当前账户会保存在用户应用数据目录的 `UFookLauncher/account.json`（Unix 权限 `0600`），
+其中仅保存当前账户档案与登录令牌；启动时自动恢复，退出账户时删除。
 
 ### 运行测试
 
