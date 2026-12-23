@@ -27,4 +27,11 @@
   <ItemGroup>
     <ProjectReference Include="..\UFookLauncher.Core\UFookLauncher.Core.csproj" />
   </ItemGroup>
+
+  <!-- Release 发布产物不携带调试符号（含 SkiaSharp / HarfBuzzSharp 原生 PDB），减小分发包体积。 -->
+  <Target Name="RemoveSymbolsFromReleasePublish" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -22,6 +22,8 @@ jobs:
           - rid: osx-arm64
             os: macos-latest
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.ref_name }}
 
     steps:
       - name: Checkout
@@ -39,25 +41,27 @@ jobs:
           -r ${{ matrix.rid }}
           --self-contained true
           -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
           -o publish
 
       - name: Archive (Linux / macOS)
         if: runner.os != 'Windows'
-        run: tar -czf ufook-launcher-${{ matrix.rid }}.tar.gz -C publish .
+        run: tar -czf "ufook-launcher-${TAG}-${{ matrix.rid }}.tar.gz" -C publish .
 
       - name: Archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path publish/* -DestinationPath ufook-launcher-${{ matrix.rid }}.zip
+        run: Compress-Archive -Path publish/* -DestinationPath "ufook-launcher-${env:TAG}-${{ matrix.rid }}.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ufook-launcher-${{ matrix.rid }}
+          name: ufook-launcher-${{ env.TAG }}-${{ matrix.rid }}
           path: |
-            ufook-launcher-${{ matrix.rid }}.zip
-            ufook-launcher-${{ matrix.rid }}.tar.gz
+            ufook-launcher-${{ env.TAG }}-${{ matrix.rid }}.zip
+            ufook-launcher-${{ env.TAG }}-${{ matrix.rid }}.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -65,20 +69,40 @@ jobs:
     name: Create GitHub Release
     needs: publish
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ufook-launcher-* > SHA256SUMS.txt
+
       - name: Create or update release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --generate-notes --title "UFook Launcher $TAG"
+          notes_file="docs/releases/${TAG}.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ -f "$notes_file" ]; then
+              gh release edit "$TAG" --title "UFook Launcher $TAG" --notes-file "$notes_file"
+            else
+              gh release edit "$TAG" --title "UFook Launcher $TAG"
+            fi
+          elif [ -f "$notes_file" ]; then
+            gh release create "$TAG" --title "UFook Launcher $TAG" --notes-file "$notes_file"
+          else
+            gh release create "$TAG" --title "UFook Launcher $TAG" --generate-notes
+          fi
           gh release upload "$TAG" dist/* --clobber
