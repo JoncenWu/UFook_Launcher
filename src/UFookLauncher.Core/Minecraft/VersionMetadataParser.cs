@@ -50,6 +50,11 @@ public static class VersionMetadataParser
             ?? throw new FormatException("版本详情缺少 downloads.client 字段。");
 
         var javaVersion = ParseJavaVersion(dto.JavaVersion);
+        var arguments = ParseArguments(dto.Arguments);
+        var minecraftArguments = dto.MinecraftArguments is null
+            ? null
+            : RequireNonEmpty(dto.MinecraftArguments, "minecraftArguments");
+        var logging = ParseLogging(dto.Logging);
 
         if (dto.Libraries is null)
         {
@@ -70,7 +75,143 @@ public static class VersionMetadataParser
             assetIndex,
             client,
             javaVersion,
-            libraries);
+            libraries,
+            arguments,
+            minecraftArguments,
+            logging);
+    }
+
+    private static VersionArguments? ParseArguments(ArgumentsDto? dto)
+    {
+        if (dto is null)
+        {
+            return null;
+        }
+
+        return new VersionArguments(
+            ParseArgumentList(dto.Jvm, "arguments.jvm"),
+            ParseArgumentList(dto.Game, "arguments.game"));
+    }
+
+    private static IReadOnlyList<VersionArgument> ParseArgumentList(List<JsonElement>? dtos, string prefix)
+    {
+        if (dtos is null)
+        {
+            return Array.Empty<VersionArgument>();
+        }
+
+        var result = new List<VersionArgument>(dtos.Count);
+        for (var i = 0; i < dtos.Count; i++)
+        {
+            var field = $"{prefix}[{i}]";
+            var element = dtos[i];
+            if (element.ValueKind == JsonValueKind.String)
+            {
+                var text = element.GetString();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    throw new FormatException($"字段 {field} 不能为空字符串。");
+                }
+
+                result.Add(new VersionArgument(Array.Empty<LibraryRule>(), [text]));
+                continue;
+            }
+
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                throw new FormatException($"字段 {field} 必须为字符串或包含 rules 与 value 的对象。");
+            }
+
+            ArgumentObjectDto? entry;
+            try
+            {
+                entry = JsonSerializer.Deserialize(
+                    element.GetRawText(),
+                    VersionMetadataJsonContext.Default.ArgumentObjectDto);
+            }
+            catch (JsonException ex)
+            {
+                throw new FormatException($"{field} 不是有效的参数对象：{ex.Message}", ex);
+            }
+
+            if (entry is null)
+            {
+                throw new FormatException($"{field} 不能为 null。");
+            }
+
+            var rules = ParseRules(entry.Rules, field);
+            var values = ParseArgumentValues(entry.Value, $"{field}.value");
+            result.Add(new VersionArgument(rules, values));
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<string> ParseArgumentValues(JsonElement value, string field)
+    {
+        if (value.ValueKind == JsonValueKind.Undefined)
+        {
+            throw new FormatException($"字段 {field} 缺失。");
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var single = value.GetString();
+            if (string.IsNullOrWhiteSpace(single))
+            {
+                throw new FormatException($"字段 {field} 不能为空字符串。");
+            }
+
+            return [single];
+        }
+
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            throw new FormatException($"字段 {field} 必须为字符串或字符串数组。");
+        }
+
+        var values = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                throw new FormatException($"字段 {field} 的元素必须为字符串。");
+            }
+
+            var text = item.GetString();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                throw new FormatException($"字段 {field} 的元素不能为空字符串。");
+            }
+
+            values.Add(text);
+        }
+
+        if (values.Count == 0)
+        {
+            throw new FormatException($"字段 {field} 不能为空数组。");
+        }
+
+        return values;
+    }
+
+    private static VersionLogging? ParseLogging(LoggingDto? dto)
+    {
+        if (dto is null)
+        {
+            return null;
+        }
+
+        var clientDto = dto.Client ?? throw new FormatException("版本详情缺少 logging.client 字段。");
+        var argument = RequireNonEmpty(clientDto.Argument, "logging.client.argument");
+        var fileDto = clientDto.File ?? throw new FormatException("版本详情缺少 logging.client.file 字段。");
+        var id = VersionPaths.ValidateSegment(
+            RequireNonEmpty(fileDto.Id, "logging.client.file.id"),
+            "logging.client.file.id");
+        var url = ParseHttpUri(fileDto.Url, "logging.client.file.url");
+        var sha1 = ParseSha1(fileDto.Sha1, "logging.client.file.sha1");
+        var size = ParseSize(fileDto.Size, "logging.client.file.size");
+        return new VersionLogging(new LoggingClientConfig(argument, new LoggingConfigFile(id, url, sha1, size)));
     }
 
     private static AssetIndexInfo ParseAssetIndex(AssetIndexDto? dto)
@@ -363,6 +504,63 @@ internal sealed class VersionMetadataDto
 
     [JsonPropertyName("libraries")]
     public List<LibraryDto?>? Libraries { get; set; }
+
+    [JsonPropertyName("arguments")]
+    public ArgumentsDto? Arguments { get; set; }
+
+    [JsonPropertyName("minecraftArguments")]
+    public string? MinecraftArguments { get; set; }
+
+    [JsonPropertyName("logging")]
+    public LoggingDto? Logging { get; set; }
+}
+
+internal sealed class ArgumentsDto
+{
+    [JsonPropertyName("game")]
+    public List<JsonElement>? Game { get; set; }
+
+    [JsonPropertyName("jvm")]
+    public List<JsonElement>? Jvm { get; set; }
+}
+
+internal sealed class ArgumentObjectDto
+{
+    [JsonPropertyName("rules")]
+    public List<RuleDto?>? Rules { get; set; }
+
+    [JsonPropertyName("value")]
+    public JsonElement Value { get; set; }
+}
+
+internal sealed class LoggingDto
+{
+    [JsonPropertyName("client")]
+    public LoggingClientDto? Client { get; set; }
+}
+
+internal sealed class LoggingClientDto
+{
+    [JsonPropertyName("argument")]
+    public string? Argument { get; set; }
+
+    [JsonPropertyName("file")]
+    public LoggingFileDto? File { get; set; }
+}
+
+internal sealed class LoggingFileDto
+{
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("sha1")]
+    public string? Sha1 { get; set; }
+
+    [JsonPropertyName("size")]
+    public long? Size { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
 }
 
 internal sealed class AssetIndexDto
@@ -471,6 +669,7 @@ internal sealed class ExtractDto
 }
 
 [JsonSerializable(typeof(VersionMetadataDto))]
+[JsonSerializable(typeof(ArgumentObjectDto))]
 internal partial class VersionMetadataJsonContext : JsonSerializerContext
 {
 }

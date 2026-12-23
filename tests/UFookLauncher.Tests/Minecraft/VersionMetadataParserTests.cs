@@ -291,4 +291,128 @@ public class VersionMetadataParserTests
 
         Assert.Contains("libraries[0].downloads.artifact.path", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Parse_ArgumentsAndLogging_ParsesEntriesAndLogConfig()
+    {
+        const string arguments = """
+            {
+              "jvm": [
+                "-Djava.library.path=${natives_directory}",
+                { "rules": [ { "action": "allow", "os": { "name": "windows" } } ], "value": "-Xss1M" },
+                { "rules": [ { "action": "allow", "os": { "name": "osx" } } ], "value": ["-XstartOnFirstThread", "-Xmx2G"] }
+              ],
+              "game": [
+                "--username", "${auth_player_name}",
+                { "rules": [ { "action": "allow", "features": { "is_demo_user": true } } ], "value": "--demo" }
+              ]
+            }
+            """;
+        const string logging = """
+            {
+              "client": {
+                "argument": "-Dlog4j.configurationFile=${path}",
+                "file": {
+                  "id": "client-1.21.2.xml",
+                  "sha1": "dddddddddddddddddddddddddddddddddddddddd",
+                  "size": 100,
+                  "url": "https://example.test/log4j.xml"
+                },
+                "type": "log4j2-xml"
+              }
+            }
+            """;
+        var json = MinimalMetadata.Replace(
+            "\"libraries\": []",
+            $"\"arguments\": {arguments},\n  \"logging\": {logging},\n  \"libraries\": []",
+            StringComparison.Ordinal);
+
+        var metadata = VersionMetadataParser.Parse(json);
+
+        Assert.Null(metadata.MinecraftArguments);
+        Assert.NotNull(metadata.Arguments);
+        Assert.Equal(3, metadata.Arguments.Jvm.Count);
+
+        var firstJvm = metadata.Arguments.Jvm[0];
+        Assert.Empty(firstJvm.Rules);
+        Assert.Equal(["-Djava.library.path=${natives_directory}"], firstJvm.Values);
+
+        var secondJvm = metadata.Arguments.Jvm[1];
+        var windowsRule = Assert.Single(secondJvm.Rules);
+        Assert.Equal(RuleAction.Allow, windowsRule.Action);
+        Assert.Equal("windows", windowsRule.Os?.Name);
+        Assert.Equal(["-Xss1M"], secondJvm.Values);
+
+        Assert.Equal(["-XstartOnFirstThread", "-Xmx2G"], metadata.Arguments.Jvm[2].Values);
+
+        Assert.Equal(3, metadata.Arguments.Game.Count);
+        Assert.Equal(["--username"], metadata.Arguments.Game[0].Values);
+        Assert.Equal(["${auth_player_name}"], metadata.Arguments.Game[1].Values);
+        var demoArgument = metadata.Arguments.Game[2];
+        Assert.Equal(["--demo"], demoArgument.Values);
+        Assert.True(demoArgument.Rules[0].Features?["is_demo_user"]);
+
+        Assert.NotNull(metadata.Logging);
+        Assert.Equal("-Dlog4j.configurationFile=${path}", metadata.Logging.Client.Argument);
+        Assert.Equal("client-1.21.2.xml", metadata.Logging.Client.File.Id);
+        Assert.Equal(new Uri("https://example.test/log4j.xml"), metadata.Logging.Client.File.Url);
+        Assert.Equal("dddddddddddddddddddddddddddddddddddddddd", metadata.Logging.Client.File.Sha1);
+        Assert.Equal(100, metadata.Logging.Client.File.Size);
+    }
+
+    [Fact]
+    public void Parse_LegacyMinecraftArguments_KeepsTemplateString()
+    {
+        var json = MinimalMetadata.Replace(
+            "\"libraries\": []",
+            "\"minecraftArguments\": \"--username ${auth_player_name} --version ${version_name}\",\n  \"libraries\": []",
+            StringComparison.Ordinal);
+
+        var metadata = VersionMetadataParser.Parse(json);
+
+        Assert.Null(metadata.Arguments);
+        Assert.Equal("--username ${auth_player_name} --version ${version_name}", metadata.MinecraftArguments);
+        Assert.Null(metadata.Logging);
+    }
+
+    [Theory]
+    [InlineData("[]", "arguments")]
+    [InlineData("{ \"game\": [ 123 ] }", "arguments.game[0]")]
+    [InlineData("{ \"jvm\": [ { \"value\": 123 } ] }", "arguments.jvm[0].value")]
+    [InlineData("{ \"jvm\": [ { \"rules\": [ { \"action\": \"allow\" } ] } ] }", "arguments.jvm[0].value")]
+    [InlineData("{ \"game\": [ { \"value\": [] } ] }", "arguments.game[0].value")]
+    [InlineData("{ \"game\": [ { \"value\": [\"ok\", 1] } ] }", "arguments.game[0].value")]
+    [InlineData("{ \"game\": [ { \"value\": \"  \" } ] }", "arguments.game[0].value")]
+    [InlineData("{ \"jvm\": [ { \"rules\": [ { \"action\": \"maybe\" } ], \"value\": \"-X\" } ] }", "arguments.jvm[0].rules[0].action")]
+    public void Parse_InvalidArguments_ThrowsFormatExceptionWithFieldPath(string argumentsJson, string expectedField)
+    {
+        var json = MinimalMetadata.Replace(
+            "\"libraries\": []",
+            $"\"arguments\": {argumentsJson},\n  \"libraries\": []",
+            StringComparison.Ordinal);
+
+        var ex = Assert.Throws<FormatException>(() => VersionMetadataParser.Parse(json));
+
+        Assert.Contains(expectedField, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("{ }", "logging.client")]
+    [InlineData("{ \"client\": { \"argument\": \"-Dlog4j.configurationFile=${path}\" } }", "logging.client.file")]
+    [InlineData("{ \"client\": { \"argument\": \"\", \"file\": { \"id\": \"client.xml\", \"sha1\": \"dddddddddddddddddddddddddddddddddddddddd\", \"size\": 1, \"url\": \"https://example.test/log.xml\" } } }", "logging.client.argument")]
+    [InlineData("{ \"client\": { \"argument\": \"-Dlog4j.configurationFile=${path}\", \"file\": { \"id\": \"../client.xml\", \"sha1\": \"dddddddddddddddddddddddddddddddddddddddd\", \"size\": 1, \"url\": \"https://example.test/log.xml\" } } }", "logging.client.file.id")]
+    [InlineData("{ \"client\": { \"argument\": \"-Dlog4j.configurationFile=${path}\", \"file\": { \"id\": \"client.xml\", \"sha1\": \"dddddddddddddddddddddddddddddddddddddddd\", \"size\": 1, \"url\": \"not-a-url\" } } }", "logging.client.file.url")]
+    [InlineData("{ \"client\": { \"argument\": \"-Dlog4j.configurationFile=${path}\", \"file\": { \"id\": \"client.xml\", \"sha1\": \"xyz\", \"size\": 1, \"url\": \"https://example.test/log.xml\" } } }", "logging.client.file.sha1")]
+    [InlineData("{ \"client\": { \"argument\": \"-Dlog4j.configurationFile=${path}\", \"file\": { \"id\": \"client.xml\", \"sha1\": \"dddddddddddddddddddddddddddddddddddddddd\", \"size\": -1, \"url\": \"https://example.test/log.xml\" } } }", "logging.client.file.size")]
+    public void Parse_InvalidLogging_ThrowsFormatExceptionWithFieldPath(string loggingJson, string expectedField)
+    {
+        var json = MinimalMetadata.Replace(
+            "\"libraries\": []",
+            $"\"logging\": {loggingJson},\n  \"libraries\": []",
+            StringComparison.Ordinal);
+
+        var ex = Assert.Throws<FormatException>(() => VersionMetadataParser.Parse(json));
+
+        Assert.Contains(expectedField, ex.Message, StringComparison.Ordinal);
+    }
 }

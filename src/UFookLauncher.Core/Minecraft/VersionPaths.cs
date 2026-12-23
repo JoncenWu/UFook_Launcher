@@ -27,6 +27,14 @@ public static class VersionPaths
         return $"assets/indexes/{segment}.json";
     }
 
+    /// <summary>日志配置文件的相对路径：<c>assets/log_configs/{id}</c>。</summary>
+    /// <param name="configId">日志配置文件名（如 <c>client-1.21.2.xml</c>）。</param>
+    public static string LogConfig(string configId)
+    {
+        var segment = ValidateSegment(configId, nameof(configId));
+        return $"assets/log_configs/{segment}";
+    }
+
     /// <summary>库文件的相对路径：<c>libraries/{artifactPath}</c>。</summary>
     /// <param name="artifactPath">库条目给出的相对路径（使用 <c>/</c> 分隔）。</param>
     public static string Library(string artifactPath)

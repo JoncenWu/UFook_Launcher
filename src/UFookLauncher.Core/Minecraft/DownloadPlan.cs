@@ -17,6 +17,9 @@ public enum DownloadKind
 
     /// <summary>资源索引 JSON。</summary>
     AssetIndex,
+
+    /// <summary>日志配置文件。</summary>
+    LogConfig,
 }
 
 /// <summary>下载计划中的单个文件。</summary>
@@ -84,6 +87,16 @@ public static class DownloadPlanBuilder
             metadata.AssetIndex.Sha1,
             metadata.AssetIndex.Size));
 
+        if (metadata.Logging is { Client.File: var logConfig })
+        {
+            Add(new DownloadItem(
+                DownloadKind.LogConfig,
+                VersionPaths.LogConfig(logConfig.Id),
+                logConfig.Url,
+                logConfig.Sha1,
+                logConfig.Size));
+        }
+
         foreach (var library in metadata.Libraries)
         {
             if (!RuleEvaluator.IsAllowed(library.Rules, platform))
@@ -118,7 +131,7 @@ public static class DownloadPlanBuilder
     private static string RequireArtifactPath(DownloadInfo download, string libraryName) =>
         download.Path ?? throw new FormatException($"库 {libraryName} 的下载项缺少路径。");
 
-    private static bool TryResolveNative(Library library, PlatformInfo platform, out DownloadInfo native)
+    internal static bool TryResolveNative(Library library, PlatformInfo platform, out DownloadInfo native)
     {
         native = null!;
         if (library.Natives.Count == 0

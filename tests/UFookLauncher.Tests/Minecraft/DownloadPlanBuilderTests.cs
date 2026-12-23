@@ -173,6 +173,29 @@ public class DownloadPlanBuilderTests
         Assert.Throws<FormatException>(() => DownloadPlanBuilder.Build(Entry, metadata, WindowsX64));
     }
 
+    [Fact]
+    public void Build_WithLoggingConfig_IncludesLogConfigItem()
+    {
+        var metadata = CreateMetadata([]) with
+        {
+            Logging = new VersionLogging(new LoggingClientConfig(
+                "-Dlog4j.configurationFile=${path}",
+                new LoggingConfigFile(
+                    "client-1.21.2.xml",
+                    new Uri("https://example.test/log4j.xml"),
+                    HashD,
+                    1234))),
+        };
+
+        var plan = DownloadPlanBuilder.Build(Entry, metadata, WindowsX64);
+
+        var logItem = Assert.Single(plan.Items, static item => item.Kind == DownloadKind.LogConfig);
+        Assert.Equal("assets/log_configs/client-1.21.2.xml", logItem.RelativePath);
+        Assert.Equal(new Uri("https://example.test/log4j.xml"), logItem.Url);
+        Assert.Equal(HashD, logItem.Sha1);
+        Assert.Equal(1234, logItem.Size);
+    }
+
     private static VersionMetadata CreateMetadata(IReadOnlyList<Library> libraries) => new(
         "1.0.0",
         "release",
