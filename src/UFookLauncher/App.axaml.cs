@@ -35,6 +35,7 @@ public partial class App : Application
                 _downloadHttpClient,
                 new HttpAdoptiumJavaRuntimeSource(_manifestHttpClient),
                 javaProbe);
+            var gameLauncher = new GameLaunchService();
             var accountStore = JsonAccountStore.CreateDefault();
             var configStore = JsonConfigStore.CreateDefault();
             var microsoftAuthFlow = CreateMicrosoftAuthFlow();
@@ -46,6 +47,7 @@ public partial class App : Application
                     versionInstaller,
                     javaRuntimeDetector,
                     javaRuntimeInstaller,
+                    gameLauncher,
                     accountStore,
                     configStore,
                     microsoftAuthFlow),

@@ -6,6 +6,7 @@ using UFookLauncher.Core.Accounts;
 using UFookLauncher.Core.Configuration;
 using UFookLauncher.Core.Hashing;
 using UFookLauncher.Core.Java;
+using UFookLauncher.Core.Launch;
 using UFookLauncher.Core.Minecraft;
 using UFookLauncher.Core.Paths;
 using UFookLauncher.Services;
@@ -14,23 +15,30 @@ namespace UFookLauncher.ViewModels;
 
 /// <summary>
 /// 主窗口视图模型：展示环境信息，获取与选择 Minecraft 正式版，下载校验所选版本文件，
-/// 管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），
-/// 以及按版本要求检测、匹配或下载 Java 运行时。
+/// 管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），按版本要求检测、匹配或
+/// 下载 Java 运行时，并组装启动参数、运行游戏进程与转发游戏日志。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
 {
     private const string ReleaseType = "release";
+    private static readonly TimeSpan TokenRefreshMargin = TimeSpan.FromMinutes(5);
 
     private readonly IVersionManifestSource _versionManifestSource;
     private readonly IVersionMetadataSource _versionMetadataSource;
     private readonly IVersionInstaller _versionInstaller;
     private readonly IJavaRuntimeDetector _javaRuntimeDetector;
     private readonly IJavaRuntimeInstaller _javaRuntimeInstaller;
+    private readonly IGameLauncher _gameLauncher;
     private readonly IAccountStore _accountStore;
     private readonly IConfigStore _configStore;
     private readonly MicrosoftAuthFlow? _microsoftAuthFlow;
+    private readonly PlatformInfo _platform;
     private readonly string _defaultGameDirectory;
-    private readonly Dictionary<string, int> _requiredJavaMajors = new(StringComparer.Ordinal);
+    private readonly object _gameLogGate = new();
+    private readonly Dictionary<string, VersionMetadata> _versionMetadataCache = new(StringComparer.Ordinal);
+
+    /// <summary>游戏日志保留的最大行数。</summary>
+    public const int MaxGameLogLines = 500;
 
     /// <summary>供 XAML 设计时预览使用的无参构造函数；不会发起网络请求。</summary>
     public MainViewModel()
@@ -43,35 +51,41 @@ public partial class MainViewModel : ViewModelBase
                 new HttpClient(),
                 new HttpAdoptiumJavaRuntimeSource(new HttpClient()),
                 new ProcessJavaRuntimeProbe()),
+            new GameLaunchService(),
             JsonAccountStore.CreateDefault(),
             JsonConfigStore.CreateDefault())
     {
     }
 
-    /// <summary>创建主窗口视图模型并注入版本、Java 运行时、账户与配置依赖。</summary>
+    /// <summary>创建主窗口视图模型并注入版本、Java 运行时、游戏启动、账户与配置依赖。</summary>
     /// <param name="versionManifestSource">版本清单数据源。</param>
-    /// <param name="versionMetadataSource">版本详情数据源（用于解析 Java 版本要求）。</param>
+    /// <param name="versionMetadataSource">版本详情数据源（用于解析 Java 版本要求与启动参数）。</param>
     /// <param name="versionInstaller">版本文件安装器。</param>
     /// <param name="javaRuntimeDetector">本机 Java 运行时探测器。</param>
     /// <param name="javaRuntimeInstaller">Java 运行时下载与安装服务。</param>
+    /// <param name="gameLauncher">游戏进程启动服务。</param>
     /// <param name="accountStore">账户会话存储。</param>
     /// <param name="configStore">启动器配置存储。</param>
     /// <param name="microsoftAuthFlow">Microsoft 登录流程；未配置客户端 ID 时为 <see langword="null"/>。</param>
+    /// <param name="platform">目标平台信息；为 <see langword="null"/> 时使用当前运行环境。</param>
     public MainViewModel(
         IVersionManifestSource versionManifestSource,
         IVersionMetadataSource versionMetadataSource,
         IVersionInstaller versionInstaller,
         IJavaRuntimeDetector javaRuntimeDetector,
         IJavaRuntimeInstaller javaRuntimeInstaller,
+        IGameLauncher gameLauncher,
         IAccountStore accountStore,
         IConfigStore configStore,
-        MicrosoftAuthFlow? microsoftAuthFlow = null)
+        MicrosoftAuthFlow? microsoftAuthFlow = null,
+        PlatformInfo? platform = null)
     {
         ArgumentNullException.ThrowIfNull(versionManifestSource);
         ArgumentNullException.ThrowIfNull(versionMetadataSource);
         ArgumentNullException.ThrowIfNull(versionInstaller);
         ArgumentNullException.ThrowIfNull(javaRuntimeDetector);
         ArgumentNullException.ThrowIfNull(javaRuntimeInstaller);
+        ArgumentNullException.ThrowIfNull(gameLauncher);
         ArgumentNullException.ThrowIfNull(accountStore);
         ArgumentNullException.ThrowIfNull(configStore);
         _versionManifestSource = versionManifestSource;
@@ -79,9 +93,11 @@ public partial class MainViewModel : ViewModelBase
         _versionInstaller = versionInstaller;
         _javaRuntimeDetector = javaRuntimeDetector;
         _javaRuntimeInstaller = javaRuntimeInstaller;
+        _gameLauncher = gameLauncher;
         _accountStore = accountStore;
         _configStore = configStore;
         _microsoftAuthFlow = microsoftAuthFlow;
+        _platform = platform ?? PlatformInfo.Current;
         _defaultGameDirectory = GameDirectoryResolver.ResolveForCurrentUser();
         GameDirectory = _defaultGameDirectory;
         GameDirectoryInput = _defaultGameDirectory;
@@ -92,6 +108,9 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>最近一次检测到的 Java 运行时展示列表。</summary>
     public ObservableCollection<JavaRuntimeItem> DetectedJavaRuntimes { get; } = [];
+
+    /// <summary>当前（或最近一次）游戏进程的日志行，最多保留 <see cref="MaxGameLogLines"/> 行。</summary>
+    public ObservableCollection<string> GameLogLines { get; } = [];
 
     /// <summary>当前生效的游戏目录（版本安装使用该值）。</summary>
     [ObservableProperty]
@@ -106,6 +125,8 @@ public partial class MainViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     public partial VersionEntry? SelectedVersion { get; set; }
 
     [ObservableProperty]
@@ -117,6 +138,10 @@ public partial class MainViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveGameDirectoryCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
+    [NotifyPropertyChangedFor(nameof(IsGameDirectoryEditingEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsDownloading { get; set; }
 
     [ObservableProperty]
@@ -141,7 +166,9 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(AccountDisplayName))]
     [NotifyPropertyChangedFor(nameof(AccountIdText))]
     [NotifyPropertyChangedFor(nameof(AccountKindText))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     [NotifyCanExecuteChangedFor(nameof(SignOutCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     public partial AccountSession? CurrentAccount { get; set; }
 
     [ObservableProperty]
@@ -159,11 +186,15 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     public partial bool IsDetectingJava { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     public partial bool IsInstallingJava { get; set; }
 
     [ObservableProperty]
@@ -178,6 +209,8 @@ public partial class MainViewModel : ViewModelBase
     public partial string MatchedJavaRuntimeText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     public partial JavaRuntimeInfo? SelectedJavaRuntime { get; set; }
 
     [ObservableProperty]
@@ -186,11 +219,72 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial string JavaInstallProgressText { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LoadVersionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ResetGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
+    [NotifyPropertyChangedFor(nameof(IsGameDirectoryEditingEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
+    public partial bool IsGameRunning { get; set; }
+
+    [ObservableProperty]
+    public partial string GameLogText { get; set; } = string.Empty;
+
     /// <summary>是否存在需要展示的错误提示。</summary>
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
 
     /// <summary>是否存在 Java 匹配结论文本。</summary>
     public bool HasMatchedJavaRuntimeText => !string.IsNullOrWhiteSpace(MatchedJavaRuntimeText);
+
+    /// <summary>是否允许编辑游戏目录（下载或游戏运行期间禁用）。</summary>
+    public bool IsGameDirectoryEditingEnabled => !IsDownloading && !IsGameRunning;
+
+    /// <summary>是否允许切换版本列表（下载或游戏运行期间禁用）。</summary>
+    public bool IsVersionSelectionEnabled => !IsDownloading && !IsGameRunning;
+
+    /// <summary>当前是否可启动游戏及缺失步骤的说明文本。</summary>
+    public string LaunchHintText
+    {
+        get
+        {
+            if (IsGameRunning)
+            {
+                return "游戏正在运行中，可点击“停止游戏”终止进程。";
+            }
+
+            if (IsDownloading)
+            {
+                return "正在下载版本文件，请等待完成后再启动。";
+            }
+
+            if (IsDetectingJava || IsInstallingJava)
+            {
+                return "正在处理 Java 运行时，请等待完成后再启动。";
+            }
+
+            if (SelectedVersion is null)
+            {
+                return "请先选择版本。";
+            }
+
+            if (!HasAccount)
+            {
+                return "请先登录账户。";
+            }
+
+            if (SelectedJavaRuntime is null)
+            {
+                return "请先点击“检测并匹配 Java”。";
+            }
+
+            return $"可启动版本 {SelectedVersion.Id}（Java {SelectedJavaRuntime.Version.DisplayVersion}）。";
+        }
+    }
 
     /// <summary>当前平台默认游戏目录（用于“恢复默认”）。</summary>
     public string DefaultGameDirectory => _defaultGameDirectory;
@@ -268,7 +362,7 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private bool CanLoadVersions() => !IsLoading && !IsDownloading;
+    private bool CanLoadVersions() => !IsLoading && !IsDownloading && !IsGameRunning;
 
     [RelayCommand(CanExecute = nameof(CanInstallVersion), IncludeCancelCommand = true)]
     private async Task InstallVersionAsync(CancellationToken cancellationToken)
@@ -335,7 +429,7 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private bool CanInstallVersion() => !IsLoading && !IsDownloading && SelectedVersion is not null;
+    private bool CanInstallVersion() => !IsLoading && !IsDownloading && !IsGameRunning && SelectedVersion is not null;
 
     private void OnInstallProgress(VersionInstallProgress progress)
     {
@@ -449,7 +543,7 @@ public partial class MainViewModel : ViewModelBase
         ErrorMessage = $"选择游戏目录失败：{message}";
     }
 
-    private bool CanEditGameDirectory() => !IsDownloading;
+    private bool CanEditGameDirectory() => !IsDownloading && !IsGameRunning;
 
     [RelayCommand]
     private async Task LoadAccountAsync(CancellationToken cancellationToken)
@@ -765,23 +859,32 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private bool CanMatchJavaRuntime() => !IsDetectingJava && !IsInstallingJava && SelectedVersion is not null;
+    private bool CanMatchJavaRuntime() =>
+        !IsDetectingJava && !IsInstallingJava && !IsGameRunning && SelectedVersion is not null;
 
-    private bool CanDownloadJavaRuntime() => !IsDetectingJava && !IsInstallingJava && SelectedVersion is not null;
+    private bool CanDownloadJavaRuntime() =>
+        !IsDetectingJava && !IsInstallingJava && !IsGameRunning && SelectedVersion is not null;
 
     private async Task<int> ResolveRequiredJavaMajorAsync(
         VersionEntry version,
         CancellationToken cancellationToken)
     {
-        if (_requiredJavaMajors.TryGetValue(version.Id, out var cached))
+        var metadata = await GetVersionMetadataAsync(version, cancellationToken);
+        return JavaRuntimeSelector.GetRequiredMajorVersion(metadata);
+    }
+
+    private async Task<VersionMetadata> GetVersionMetadataAsync(
+        VersionEntry version,
+        CancellationToken cancellationToken)
+    {
+        if (_versionMetadataCache.TryGetValue(version.Id, out var cached))
         {
             return cached;
         }
 
         var metadata = await _versionMetadataSource.FetchAsync(version, cancellationToken);
-        var requiredMajor = JavaRuntimeSelector.GetRequiredMajorVersion(metadata);
-        _requiredJavaMajors[version.Id] = requiredMajor;
-        return requiredMajor;
+        _versionMetadataCache[version.Id] = metadata;
+        return metadata;
     }
 
     private void ApplyJavaDetectionResult(
@@ -833,6 +936,168 @@ public partial class MainViewModel : ViewModelBase
             JavaRuntimeInstallStage.Completed => "Java 运行时安装完成。",
             _ => "正在处理 Java 运行时…",
         };
+    }
+
+    [RelayCommand(CanExecute = nameof(CanLaunchGame), IncludeCancelCommand = true)]
+    private async Task LaunchGameAsync(CancellationToken cancellationToken)
+    {
+        var version = SelectedVersion;
+        var account = CurrentAccount;
+        var javaRuntime = SelectedJavaRuntime;
+        if (version is null || account is null || javaRuntime is null)
+        {
+            return;
+        }
+
+        IsGameRunning = true;
+        ErrorMessage = null;
+        ClearGameLog();
+        StatusMessage = $"正在准备启动版本 {version.Id}…";
+
+        try
+        {
+            var metadata = await GetVersionMetadataAsync(version, cancellationToken);
+            account = await EnsureLaunchAccountAsync(account, cancellationToken);
+            var plan = GameLaunchPlanBuilder.Build(metadata, account, javaRuntime, GameDirectory, _platform);
+            var sourceText = JavaRuntimeItem.GetSourceText(javaRuntime.Source);
+            AppendGameLog(
+                $"[启动器] 正在启动版本 {version.Id}（Java {javaRuntime.Version.DisplayVersion}，{sourceText}）…");
+            StatusMessage = $"正在启动版本 {version.Id}…";
+
+            var progress = new Progress<string>(AppendGameLog);
+            var result = await _gameLauncher.LaunchAsync(plan, progress, cancellationToken);
+            if (result.ExitCode == 0)
+            {
+                StatusMessage = $"游戏 {version.Id} 已退出（退出码 0）。";
+            }
+            else
+            {
+                StatusMessage = $"游戏 {version.Id} 已退出（退出码 {result.ExitCode}）。";
+                ErrorMessage = $"游戏进程异常退出（退出码 {result.ExitCode}）。";
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = $"已停止版本 {version.Id} 的运行。";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "游戏未启动：准备超时。";
+            ErrorMessage = "启动游戏准备超时，请检查网络后重试。";
+        }
+        catch (MicrosoftAuthException ex)
+        {
+            StatusMessage = "游戏未启动：账户令牌刷新失败。";
+            ErrorMessage = $"刷新 Microsoft 账户令牌失败：{ex.Message} 请重新登录。";
+        }
+        catch (FileNotFoundException ex)
+        {
+            StatusMessage = "游戏未启动：缺少必需文件。";
+            ErrorMessage = ex.Message;
+        }
+        catch (HttpRequestException)
+        {
+            StatusMessage = "游戏未启动：无法获取版本详情。";
+            ErrorMessage = "启动游戏失败：无法连接服务器，请检查网络后重试。";
+        }
+        catch (FormatException ex)
+        {
+            StatusMessage = "游戏未启动：数据格式错误。";
+            ErrorMessage = $"启动参数或版本数据格式错误：{ex.Message}";
+        }
+        catch (InvalidOperationException ex)
+        {
+            StatusMessage = "游戏未启动。";
+            ErrorMessage = $"启动游戏失败：{ex.Message}";
+        }
+        catch (ArgumentException ex)
+        {
+            StatusMessage = "游戏未启动。";
+            ErrorMessage = $"启动游戏失败：{ex.Message}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = "游戏未启动：文件准备失败。";
+            ErrorMessage = $"准备游戏文件失败：{ex.Message}";
+        }
+        finally
+        {
+            IsGameRunning = false;
+        }
+    }
+
+    private bool CanLaunchGame() =>
+        !IsGameRunning
+        && !IsDownloading
+        && !IsDetectingJava
+        && !IsInstallingJava
+        && SelectedVersion is not null
+        && CurrentAccount is not null
+        && SelectedJavaRuntime is not null;
+
+    private async Task<AccountSession> EnsureLaunchAccountAsync(
+        AccountSession account,
+        CancellationToken cancellationToken)
+    {
+        if (account.Kind != AccountKind.Microsoft)
+        {
+            return account;
+        }
+
+        var needsRefresh = account.MinecraftAccessToken is null
+            || account.MinecraftAccessTokenExpiresAt is null
+            || account.MinecraftAccessTokenExpiresAt <= DateTimeOffset.UtcNow + TokenRefreshMargin;
+        if (!needsRefresh)
+        {
+            return account;
+        }
+
+        if (_microsoftAuthFlow is null)
+        {
+            throw new InvalidOperationException(
+                $"Microsoft 账户令牌需要刷新，但未配置客户端 ID（环境变量 {MicrosoftAuthOptions.ClientIdEnvironmentVariable}）；请重新登录或改用离线账户。");
+        }
+
+        var refreshed = await _microsoftAuthFlow.RefreshAsync(account, cancellationToken);
+        try
+        {
+            await _accountStore.SaveAsync(refreshed, cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"刷新 Microsoft 账户令牌后保存会话失败：{ex.Message}", ex);
+        }
+
+        CurrentAccount = refreshed;
+        return refreshed;
+    }
+
+    private void ClearGameLog()
+    {
+        lock (_gameLogGate)
+        {
+            GameLogLines.Clear();
+            GameLogText = string.Empty;
+        }
+    }
+
+    private void AppendGameLog(string? line)
+    {
+        if (string.IsNullOrEmpty(line))
+        {
+            return;
+        }
+
+        lock (_gameLogGate)
+        {
+            GameLogLines.Add(line);
+            while (GameLogLines.Count > MaxGameLogLines)
+            {
+                GameLogLines.RemoveAt(0);
+            }
+
+            GameLogText = string.Join(Environment.NewLine, GameLogLines);
+        }
     }
 
     partial void OnSelectedVersionChanged(VersionEntry? value)
