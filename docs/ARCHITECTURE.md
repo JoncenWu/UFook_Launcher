@@ -33,17 +33,21 @@
 - 入口：`Program.cs` 配置 Avalonia 应用构建器（平台探测、Inter 字体、开发者工具）。
 - 组合根：`App.axaml.cs` 创建三个复用的 `HttpClient`（清单获取约 15 秒、文件下载约 10 分钟、
   账户认证约 30 秒超时），注入 `HttpVersionManifestSource`、`VersionInstallService`、
-  `JsonAccountStore`、可选的 `MicrosoftAuthFlow`（客户端 ID 取自环境变量
+  `JsonAccountStore`、`JsonConfigStore`、可选的 `MicrosoftAuthFlow`（客户端 ID 取自环境变量
   `UFOOKLAUNCHER_MS_CLIENT_ID`，未配置时为 `null`）与 `MainViewModel` 后创建主窗口，退出时一并释放。
 - 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑；主窗口左侧提供账户区域
-  （当前账户、离线用户名输入与登录、微软登录 / 取消及设备码提示、退出账户），右侧提供版本清单加载与
-  选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示；窗口打开时触发已保存账户恢复。
+  （当前账户、离线用户名输入与登录、微软登录 / 取消及设备码提示、退出账户）与游戏目录设置
+  （绝对路径输入、浏览 / 保存目录 / 恢复默认按钮及当前生效目录文本），右侧提供版本清单加载与
+  选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示；窗口打开时触发已保存配置与账户恢复。
+  “浏览…”按钮事件由代码隐藏调用 Avalonia `StorageProvider` 的目录选择器并把路径交给视图模型。
 - 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）。
 - 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
   `Services/VersionInstallService` 实现版本文件安装：复用已校验文件、并发下载并流式计算 SHA-1、
   临时文件校验通过后原子替换，支持进度回报与取消；
   `Services/JsonAccountStore` 将当前账户会话以版本化 JSON 存入用户应用数据目录（临时文件原子替换、
-  Unix `0600`、损坏文件视为未登录）；`Services/HttpMicrosoftAuthTransport` 实现设备码、令牌轮询 /
+  Unix `0600`、损坏文件视为未登录）；`Services/JsonConfigStore` 将启动器配置保存到同一目录的
+  `config.json`（临时文件原子替换、缺失或损坏时回退默认游戏目录）；
+  `Services/HttpMicrosoftAuthTransport` 实现设备码、令牌轮询 /
   刷新、Xbox Live、XSTS、Minecraft 登录与档案获取各步骤的 HTTP 请求与严格响应解析。
 - `ViewLocator`：按命名约定将 `XxxViewModel` 映射到 `XxxView`（供后续页面导航使用）。
 
@@ -66,6 +70,8 @@
 | `UFookLauncher.Core.Minecraft` | `IVersionInstaller`、`VersionInstallProgress`、`VersionInstallResult` | 版本文件安装抽象及进度 / 结果模型 |
 | `UFookLauncher.Core.Hashing` | `Sha1Hash`、`HashMismatchException` | SHA-1 计算、比较、十六进制校验与校验失败异常 |
 | `UFookLauncher.Core.Paths` | `GameDirectoryResolver`、`OperatingSystemKind` | 按平台推导默认游戏目录 |
+| `UFookLauncher.Core.Configuration` | `GameDirectoryPath` | 游戏目录绝对路径校验与规范化（空白、非法字符、`..`、末尾分隔符、根路径） |
+| `UFookLauncher.Core.Configuration` | `LauncherConfig`、`LauncherConfigJson`、`IConfigStore` | 启动器配置模型、版本化 JSON 协议（源生成、严格校验）与存储抽象 |
 | `UFookLauncher.Core.Accounts` | `AccountKind`、`PlayerProfile`、`AccountSession`、`OfflineAccount` | 账户类型、玩家档案、会话模型、离线用户名校验与 Java 兼容离线 UUID |
 | `UFookLauncher.Core.Accounts` | `AccountSessionJson`、`IAccountStore` | 带版本号的会话 JSON 协议（严格校验、源生成）与存储抽象 |
 | `UFookLauncher.Core.Accounts` | `MicrosoftAuthOptions`、`MicrosoftAuthEndpoints`、`DeviceCodeChallenge`、`MicrosoftTokenPollResult`、`XboxLiveToken`、`XboxXstsToken`、`MinecraftAccessToken`、`MicrosoftAuthException` | Microsoft 设备码认证配置、端点、响应模型与错误类型 |
@@ -80,7 +86,7 @@
 
 ### `tests/UFookLauncher.Tests`（测试）
 
-- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`、`Accounts/`，应用层对应 `Services/`、`ViewModels/`。
+- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`、`Accounts/`、`Configuration/`，应用层对应 `Services/`、`ViewModels/`。
 - 使用 xUnit，通过 `[Theory]` + `[InlineData]` / `[MemberData]` 覆盖边界条件。
 - 除引用 `UFookLauncher.Core` 外，同时引用 `UFookLauncher` 以覆盖应用层服务与视图模型；
   HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，安装测试使用临时目录，认证流程使用内存伪传输，
@@ -104,6 +110,7 @@
 | Microsoft 登录方式 | OAuth 2.0 设备码流程，客户端 ID 由环境变量 `UFOOKLAUNCHER_MS_CLIENT_ID` 提供 | 无需内嵌 WebView 或本地回调端口，跨平台实现简单；客户端 ID 不随仓库分发 |
 | 认证层职责划分 | 核心层纯逻辑编排 + 应用层 HTTP 传输 | 与 M1 / M2 的“核心纯逻辑 + 应用层 I/O”保持一致，流程可离线测试 |
 | 会话存储 | 版本化 JSON + 临时文件原子替换 + Unix `0600` / Windows 用户目录 ACL | 不引入平台凭据库依赖；损坏文件视为未登录；后续可替换 `IAccountStore` 实现 |
+| 配置持久化 | 版本化 JSON + 临时文件原子替换 + 绝对路径校验；`GameDirectory` 生效值与输入缓冲分离 | 与账户存储模式一致；配置不含敏感信息故不额外收紧 Unix 权限；损坏文件回退默认目录；浏览 / 输入仅在保存后生效 |
 
 ## 后续模块规划
 
@@ -118,7 +125,7 @@
 ## 路线图
 
 - [x] 项目骨架、核心库、测试与 CI
-- [ ] 游戏目录设置界面与配置持久化
+- [x] 游戏目录设置界面与配置持久化
 - [x] 版本清单获取与版本选择
 - [x] 下载器与完整性校验（客户端、库文件与资源索引）
 - [x] 离线 / 微软账户登录

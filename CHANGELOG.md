@@ -26,6 +26,10 @@
 - 应用层 `JsonAccountStore`（临时文件原子替换、Unix `0600`、损坏文件视为未登录）与 `HttpMicrosoftAuthTransport`（各步骤请求构造、响应校验、OAuth 错误与 `XErr` 映射）
 - 组合根新增约 30 秒超时的认证 `HttpClient` 与 `UFOOKLAUNCHER_MS_CLIENT_ID` 客户端 ID 配置；主窗口账户区域（当前账户、离线登录、微软设备码登录 / 取消与提示、退出账户）及启动时账户恢复
 - 离线账户、会话 JSON、Microsoft 认证流程、账户存储、HTTP 传输与视图模型账户命令测试（总计 214 项单元测试）
+- 启动器配置核心类型 `GameDirectoryPath`、`LauncherConfig`、`LauncherConfigJson` 与 `IConfigStore`：绝对路径校验与规范化（去除空白与末尾分隔符、保留根路径）、版本化 JSON 协议（`System.Text.Json` 源生成、严格字段校验）
+- 应用层 `JsonConfigStore`：配置保存到用户应用数据目录 `UFookLauncher/config.json`（临时文件原子替换、缺失或损坏回退默认目录）
+- 主窗口游戏目录设置：绝对路径输入、“浏览…”系统目录选择、“保存目录”与“恢复默认”；启动加载配置、保存后立即用于后续版本下载、下载期间禁用目录编辑与命令，以及校验 / 读写失败中文提示
+- 配置路径规范化、配置模型、JSON 协议、配置存储与视图模型目录命令测试（总计 260 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 
