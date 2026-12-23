@@ -30,6 +30,11 @@
 - 应用层 `JsonConfigStore`：配置保存到用户应用数据目录 `UFookLauncher/config.json`（临时文件原子替换、缺失或损坏回退默认目录）
 - 主窗口游戏目录设置：绝对路径输入、“浏览…”系统目录选择、“保存目录”与“恢复默认”；启动加载配置、保存后立即用于后续版本下载、下载期间禁用目录编辑与命令，以及校验 / 读写失败中文提示
 - 配置路径规范化、配置模型、JSON 协议、配置存储与视图模型目录命令测试（总计 260 项单元测试）
+- Java 运行时核心层：`JavaVersion`（现代与旧版 `1.8.0_392` 解析、比较）、`JavaVersionOutputParser`（`java -version` 输出）、`JavaRuntimeInfo` / `JavaRuntimeSource` / `JavaRuntimeCandidate`、`JavaRuntimeSelector`（按版本详情 `javaVersion` 选择，缺省回退 Java 8，精确主版本、高版本优先、托管优先）、`JavaRuntimeLayout`（`runtime/java-{major}` 与可执行文件相对路径）
+- Java 下载核心层：`AdoptiumEndpoints` / `AdoptiumPlatform`（平台到 Adoptium API 参数映射）、`AdoptiumJavaRuntimeParser`（最新资产 JSON 解析与严格校验）、`JavaRuntimeRelease` / `JavaArchiveKind`、`IJavaRuntimeSource` / `IJavaRuntimeProbe` / `IJavaRuntimeDetector` / `IJavaRuntimeInstaller`、安装阶段进度模型与 `JavaRuntimeUnavailableException` / `JavaRuntimeChecksumException`，以及 `IVersionMetadataSource` 版本详情数据源抽象
+- 应用层 Java 运行时服务：`HttpVersionMetadataSource`、`SystemJavaRuntimeCandidateProvider`（托管运行时、`JAVA_HOME`、`PATH`、平台常见目录与去重）、`ProcessJavaRuntimeProbe`（`java -version`、5 秒超时、取消终止进程）、`SystemJavaRuntimeDetector`、`HttpAdoptiumJavaRuntimeSource`、`JavaRuntimeInstallService`（复用有效托管运行时、流式下载并校验 SHA-256、安全解压 ZIP / tar.gz、顶层目录归一化、原子替换 `runtime/java-{major}`、安装后探测校验主版本与临时文件清理）
+- 主窗口新增“Java 运行时”区域：“检测并匹配 Java”与“下载 Java 运行时”按钮、取消下载、进度条与阶段文本、所需主版本说明、匹配结论与检测列表；组合根注入上述服务并复用清单与下载 `HttpClient`
+- Java 版本解析与选择、Adoptium 解析与 HTTP 来源、候选发现与进程探测、运行时安装服务（ZIP / tar.gz、复用、版本不符重装、校验失败、归档无效、取消与清理）及视图模型 Java 命令测试（总计 394 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 
