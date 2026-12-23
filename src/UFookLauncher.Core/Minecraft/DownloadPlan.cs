@@ -20,6 +20,9 @@ public enum DownloadKind
 
     /// <summary>日志配置文件。</summary>
     LogConfig,
+
+    /// <summary>资源索引引用的资源对象（<c>assets/objects/{前两位}/{hash}</c>）。</summary>
+    AssetObject,
 }
 
 /// <summary>下载计划中的单个文件。</summary>

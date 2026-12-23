@@ -35,6 +35,41 @@ public static class VersionPaths
         return $"assets/log_configs/{segment}";
     }
 
+    /// <summary>资源对象的相对路径：<c>assets/objects/{hash 前两位}/{hash}</c>。</summary>
+    /// <param name="hash">资源对象的 SHA-1 哈希（40 位十六进制，大小写不敏感，规范化为小写）。</param>
+    public static string AssetObject(string hash)
+    {
+        var normalized = ValidateAssetHash(hash, nameof(hash));
+        return $"assets/objects/{normalized[..2]}/{normalized}";
+    }
+
+    /// <summary>校验并返回小写的 SHA-1 十六进制资源对象哈希。</summary>
+    /// <param name="hash">待校验的哈希文本。</param>
+    /// <param name="field">用于错误信息的字段名。</param>
+    /// <exception cref="FormatException">哈希为空、长度不为 40 或包含非十六进制字符时抛出。</exception>
+    public static string ValidateAssetHash(string? hash, string field)
+    {
+        if (string.IsNullOrWhiteSpace(hash))
+        {
+            throw new FormatException($"字段 {field} 缺失或为空。");
+        }
+
+        if (hash.Length != 40)
+        {
+            throw new FormatException($"字段 {field} 不是有效的 SHA-1 十六进制摘要：'{hash}'。");
+        }
+
+        foreach (var character in hash)
+        {
+            if (!char.IsAsciiHexDigit(character))
+            {
+                throw new FormatException($"字段 {field} 不是有效的 SHA-1 十六进制摘要：'{hash}'。");
+            }
+        }
+
+        return hash.ToLowerInvariant();
+    }
+
     /// <summary>库文件的相对路径：<c>libraries/{artifactPath}</c>。</summary>
     /// <param name="artifactPath">库条目给出的相对路径（使用 <c>/</c> 分隔）。</param>
     public static string Library(string artifactPath)
