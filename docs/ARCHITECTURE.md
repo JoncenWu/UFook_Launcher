@@ -20,7 +20,7 @@
 ┌──────────────────────────▼──────────────────────┐
 │  src/UFookLauncher.Core（核心库，无 UI 依赖）     │
 │  LauncherInfo · Minecraft/ · Paths/ · Hashing/  │
-│  Accounts/ · Configuration/ · Java/             │
+│  Accounts/ · Configuration/ · Java/ · Launch/   │
 └─────────────────────────────────────────────────┘
                            ▲
                            │ 项目引用
@@ -34,15 +34,16 @@
 - 入口：`Program.cs` 配置 Avalonia 应用构建器（平台探测、Inter 字体、开发者工具）。
 - 组合根：`App.axaml.cs` 创建三个复用的 `HttpClient`（清单获取约 15 秒、文件下载约 10 分钟、
   账户认证约 30 秒超时），注入 `HttpVersionManifestSource`、`HttpVersionMetadataSource`、
-  `VersionInstallService`、`SystemJavaRuntimeDetector`、`JavaRuntimeInstallService`、
+  `VersionInstallService`、`SystemJavaRuntimeDetector`、`JavaRuntimeInstallService`、`GameLaunchService`、
   `JsonAccountStore`、`JsonConfigStore`、可选的 `MicrosoftAuthFlow`（客户端 ID 取自环境变量
   `UFOOKLAUNCHER_MS_CLIENT_ID`，未配置时为 `null`）与 `MainViewModel` 后创建主窗口，退出时一并释放。
   版本详情与 Adoptium 查询复用 15 秒清单客户端，Java 运行时归档下载复用 10 分钟下载客户端。
 - 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑；主窗口左侧提供账户区域
   （当前账户、离线用户名输入与登录、微软登录 / 取消及设备码提示、退出账户）、游戏目录设置
-  （绝对路径输入、浏览 / 保存目录 / 恢复默认按钮及当前生效目录文本）与 Java 运行时区域
-  （检测并匹配 / 下载 / 取消按钮、进度条与进度文本、需求说明、匹配结论与检测列表），右侧提供版本清单
-  加载与选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示；窗口打开时触发已保存配置与账户恢复。
+  （绝对路径输入、浏览 / 保存目录 / 恢复默认按钮及当前生效目录文本）、Java 运行时区域
+  （检测并匹配 / 下载 / 取消按钮、进度条与进度文本、需求说明、匹配结论与检测列表）与“游戏日志”只读区域
+  （自动换行、垂直滚动），右侧提供版本清单加载与选择、下载并校验按钮、进度条、取消按钮、状态 / 错误提示，
+  以及底部的启动提示、“启动游戏”与运行中可见的“停止游戏”按钮；窗口打开时触发已保存配置与账户恢复。
   “浏览…”按钮事件由代码隐藏调用 Avalonia `StorageProvider` 的目录选择器并把路径交给视图模型。
 - 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）。
 - 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
@@ -59,7 +60,11 @@
   `Services/SystemJavaRuntimeDetector` 探测并汇总带来源的可用运行时；
   `Services/HttpAdoptiumJavaRuntimeSource` 查询 Adoptium 最新 JRE 资产并筛出主版本匹配项；
   `Services/JavaRuntimeInstallService` 复用有效托管运行时或流式下载归档并校验 SHA-256、安全解压
-  ZIP / tar.gz、归一化顶层目录、原子替换 `<游戏目录>/runtime/java-{major}` 并探测校验主版本。
+  ZIP / tar.gz、归一化顶层目录、原子替换 `<游戏目录>/runtime/java-{major}` 并探测校验主版本；
+  `Services/NativeLibraryExtractor` 清空并重建 `versions/{id}/natives` 后按排除前缀安全解压旧版原生库归档
+  （拒绝绝对路径、盘符与 `..` 穿越条目）；`Services/GameLaunchService` 实现 `IGameLauncher`：校验 Java、
+  类路径、资源索引、日志配置与原生库归档存在，提取原生库，以 `ArgumentList` 无窗口启动 Java 进程并重定向
+  stdout / stderr，按行串行转发日志，等待退出返回退出码，取消时终止整个进程树。
 - `ViewLocator`：按命名约定将 `XxxViewModel` 映射到 `XxxView`（供后续页面导航使用）。
 
 ### `src/UFookLauncher.Core`（核心库）
@@ -74,10 +79,11 @@
 | `UFookLauncher.Core.Minecraft` | `VersionManifestParser` | 版本清单 JSON 解析（`System.Text.Json` 源生成，纯函数） |
 | `UFookLauncher.Core.Minecraft` | `IVersionManifestSource`、`IVersionMetadataSource` | 版本清单与版本详情数据源抽象（HTTP 实现位于应用层） |
 | `UFookLauncher.Core.Minecraft` | `VersionMetadata`、`DownloadInfo`、`AssetIndexInfo`、`JavaVersionInfo`、`Library`、`LibraryDownloads`、`LibraryRule`、`RuleAction`、`OsCondition` | 版本详情模型（下载信息、库条目、平台规则与 `natives` 映射） |
-| `UFookLauncher.Core.Minecraft` | `VersionMetadataParser` | 版本详情 JSON 解析（源生成、字段与路径校验，兼容旧版 `disallow`） |
+| `UFookLauncher.Core.Minecraft` | `VersionArguments`、`VersionArgument`、`VersionLogging`、`LoggingClientConfig`、`LoggingConfigFile` | 现代 `arguments.jvm` / `arguments.game`（规则 + 参数值列表）、旧版 `minecraftArguments` 与 `logging.client` 日志配置模型 |
+| `UFookLauncher.Core.Minecraft` | `VersionMetadataParser` | 版本详情 JSON 解析（源生成、字段与路径校验，兼容旧版 `disallow`，解析 `arguments` / `minecraftArguments` / `logging`） |
 | `UFookLauncher.Core.Minecraft` | `PlatformInfo`、`RuleEvaluator` | 运行平台信息与库规则求值（操作系统、架构、版本正则、feature） |
 | `UFookLauncher.Core.Minecraft` | `VersionPaths` | 版本相关相对路径推导与路径段 / 相对路径安全校验 |
-| `UFookLauncher.Core.Minecraft` | `DownloadKind`、`DownloadItem`、`DownloadPlan`、`DownloadPlanBuilder` | 下载计划模型与按平台生成下载计划的纯函数 |
+| `UFookLauncher.Core.Minecraft` | `DownloadKind`、`DownloadItem`、`DownloadPlan`、`DownloadPlanBuilder` | 下载计划模型与按平台生成下载计划的纯函数（含客户端、库、资源索引、旧版原生库与日志配置） |
 | `UFookLauncher.Core.Minecraft` | `IVersionInstaller`、`VersionInstallProgress`、`VersionInstallResult` | 版本文件安装抽象及进度 / 结果模型 |
 | `UFookLauncher.Core.Hashing` | `Sha1Hash`、`HashMismatchException` | SHA-1 计算、比较、十六进制校验与校验失败异常 |
 | `UFookLauncher.Core.Paths` | `GameDirectoryResolver`、`OperatingSystemKind` | 按平台推导默认游戏目录 |
@@ -87,6 +93,8 @@
 | `UFookLauncher.Core.Accounts` | `AccountSessionJson`、`IAccountStore` | 带版本号的会话 JSON 协议（严格校验、源生成）与存储抽象 |
 | `UFookLauncher.Core.Accounts` | `MicrosoftAuthOptions`、`MicrosoftAuthEndpoints`、`DeviceCodeChallenge`、`MicrosoftTokenPollResult`、`XboxLiveToken`、`XboxXstsToken`、`MinecraftAccessToken`、`MicrosoftAuthException` | Microsoft 设备码认证配置、端点、响应模型与错误类型 |
 | `UFookLauncher.Core.Accounts` | `IMicrosoftAuthTransport`、`MicrosoftAuthFlow` | 认证步骤传输抽象与设备码轮询 / 刷新编排（HTTP 实现位于应用层） |
+| `UFookLauncher.Core.Launch` | `NativeArchive`、`GameLaunchPlan`、`GameLaunchResult`、`IGameLauncher` | 启动计划（Java 路径、工作目录、原生库目录、必需文件路径、类路径、参数、原生库归档）、退出结果与启动抽象 |
+| `UFookLauncher.Core.Launch` | `GameLaunchPlanBuilder` | 纯函数组装启动计划：规则筛选类路径与原生库、占位符替换、日志配置参数、现代 `arguments` 与旧版 `minecraftArguments`、自动补齐 `-Djava.library.path` / `-cp` |
 | `UFookLauncher.Core.Java` | `JavaVersion`、`JavaVersionOutputParser` | Java 版本解析与比较、`java -version` 输出解析 |
 | `UFookLauncher.Core.Java` | `JavaRuntimeInfo`、`JavaRuntimeSource`、`JavaRuntimeCandidate`、`JavaRuntimeSelector` | 运行时描述与来源、候选模型、按版本要求选择运行时（缺 `javaVersion` 回退 8） |
 | `UFookLauncher.Core.Java` | `JavaRuntimeLayout` | 托管运行时目录 `runtime/java-{major}` 与可执行文件相对路径 |
@@ -103,7 +111,7 @@
 
 ### `tests/UFookLauncher.Tests`（测试）
 
-- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`、`Accounts/`、`Configuration/`、`Java/`，应用层对应 `Services/`、`ViewModels/`。
+- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`、`Accounts/`、`Configuration/`、`Java/`、`Launch/`，应用层对应 `Services/`、`ViewModels/`。
 - 使用 xUnit，通过 `[Theory]` + `[InlineData]` / `[MemberData]` 覆盖边界条件。
 - 除引用 `UFookLauncher.Core` 外，同时引用 `UFookLauncher` 以覆盖应用层服务与视图模型；
   HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，安装测试使用临时目录，认证流程使用内存伪传输，
@@ -131,6 +139,11 @@
 | Java 版本要求与运行时选择 | 读取版本详情 `javaVersion.majorVersion`（缺失回退 8），精确匹配主版本、高版本优先、托管优先 | 与官方启动器行为一致；纯函数选择便于脱机测试；不同主版本互不替代避免不兼容 |
 | Java 运行时来源与安装 | Adoptium API v3 最新 Temurin JRE；托管目录 `runtime/java-{major}`；流式 SHA-256 校验后 staging 解压并原子替换 | 跨平台免费官方构建；写入游戏目录托管区域无需管理员权限；校验失败与取消清理临时文件且不破坏已有运行时 |
 | Java 探测方式 | 收集候选（托管、`JAVA_HOME`、`PATH`、常见目录）后运行 `java -version`（5 秒超时、取消终止进程） | 以真实输出确认版本与可用性，避免仅凭路径估计；超时与启动失败视为不可用 |
+| 启动参数组装 | 核心层纯函数 `GameLaunchPlanBuilder`：规则筛选库与参数、占位符表统一替换、现代 `arguments` 优先并兼容旧版 `minecraftArguments`，缺失时补齐 `-Djava.library.path` 与 `-cp` | 与 Mojang 版本 JSON 结构一致；不访问网络 / 文件系统 / 进程，便于对真实 1.21.4 / 26.4.1 / 1.8.9 元数据逐一验证 |
+| 旧版原生库提取 | 每次启动前清空重建 `versions/{id}/natives`，逐条目校验目标位于目录内并跳过排除前缀 | 避免残留旧 DLL 影响加载；阻止恶意或损坏归档路径穿越 |
+| 游戏进程与日志 | `ProcessStartInfo.ArgumentList` 逐参传参、无窗口重定向 stdout / stderr 并按行串行转发；取消时 `Kill(entireProcessTree: true)` | 正确处理含空格 / 特殊字符的参数；异步读取防止管道阻塞；取消不残留子进程 |
+| 启动前账户会话 | 离线直接启动；Microsoft 账户在访问令牌缺失或 5 分钟内过期时先刷新并保存会话，失败则中止启动 | 避免带过期令牌启动被服务器拒绝；保存失败不继续以免刷新令牌丢失 |
+| 日志显示上限 | 视图模型保留最近 500 行并拼接为 `GameLogText` | 控制长日志的内存与界面渲染开销，同时保留最新诊断信息 |
 
 ## 后续模块规划
 
@@ -150,5 +163,5 @@
 - [x] 下载器与完整性校验（客户端、库文件与资源索引）
 - [x] 离线 / 微软账户登录
 - [x] Java 运行时检测与下载
-- [ ] 启动 Minecraft 并显示游戏日志
+- [x] 启动 Minecraft 并显示游戏日志
 - [ ] 首次正式版本发布（v0.1.0）

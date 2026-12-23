@@ -35,6 +35,11 @@
 - 应用层 Java 运行时服务：`HttpVersionMetadataSource`、`SystemJavaRuntimeCandidateProvider`（托管运行时、`JAVA_HOME`、`PATH`、平台常见目录与去重）、`ProcessJavaRuntimeProbe`（`java -version`、5 秒超时、取消终止进程）、`SystemJavaRuntimeDetector`、`HttpAdoptiumJavaRuntimeSource`、`JavaRuntimeInstallService`（复用有效托管运行时、流式下载并校验 SHA-256、安全解压 ZIP / tar.gz、顶层目录归一化、原子替换 `runtime/java-{major}`、安装后探测校验主版本与临时文件清理）
 - 主窗口新增“Java 运行时”区域：“检测并匹配 Java”与“下载 Java 运行时”按钮、取消下载、进度条与阶段文本、所需主版本说明、匹配结论与检测列表；组合根注入上述服务并复用清单与下载 `HttpClient`
 - Java 版本解析与选择、Adoptium 解析与 HTTP 来源、候选发现与进程探测、运行时安装服务（ZIP / tar.gz、复用、版本不符重装、校验失败、归档无效、取消与清理）及视图模型 Java 命令测试（总计 394 项单元测试）
+- 版本详情解析扩展：`arguments.jvm` / `arguments.game`（字符串、带规则对象、字符串或字符串数组值）、旧版 `minecraftArguments` 与 `logging.client` 日志配置（`VersionArguments`、`VersionArgument`、`VersionLogging`、`LoggingClientConfig`、`LoggingConfigFile`）；`VersionPaths.LogConfig` 与下载计划新增日志配置项 `DownloadKind.LogConfig`
+- 核心层 `UFookLauncher.Core.Launch`：启动计划模型 `NativeArchive`、`GameLaunchPlan`、`GameLaunchResult`、`IGameLauncher` 与纯函数 `GameLaunchPlanBuilder`（按规则构建类路径并去重、客户端 JAR 置末、旧版原生库归档与排除前缀、占位符替换、日志配置参数、现代参数求值与旧版 `minecraftArguments`、缺少 `-Djava.library.path` / `-cp` 时自动补齐）
+- 应用层 `NativeLibraryExtractor`（清空重建 `versions/{id}/natives`、排除前缀、拒绝绝对路径 / 盘符 / `..` 穿越条目、缺失归档报错）与 `GameLaunchService`（校验必需文件、提取原生库、`ArgumentList` 无窗口启动 Java 进程、按行转发 stdout / stderr、返回退出码、取消时终止整个进程树）
+- 主窗口启用“启动游戏”并在运行中显示“停止游戏”与启动提示，左侧新增“游戏日志”只读区域（最近 500 行）；视图模型缓存版本详情，Microsoft 账户访问令牌缺失或 5 分钟内过期时启动前自动刷新并保存会话，覆盖缺失文件、网络、超时、格式、认证、进程与读写失败的中文错误映射，运行期间禁用重复启动、版本下载 / 切换、Java 操作与目录编辑
+- 启动相关单元测试：参数与日志解析、日志配置下载项、`GameLaunchPlanBuilder`、`NativeLibraryExtractor`、`GameLaunchService`（真实子进程、退出码、取消）与 `MainViewModel` 启动 / 停止 / 令牌刷新 / 错误映射（总计 452 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 
