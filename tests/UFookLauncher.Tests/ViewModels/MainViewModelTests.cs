@@ -105,7 +105,7 @@ public class MainViewModelTests
         await viewModel.InstallVersionCommand.ExecuteAsync(null);
 
         Assert.False(viewModel.IsDownloading);
-        Assert.Contains("版本详情数据格式错误", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("版本数据格式错误", viewModel.ErrorMessage, StringComparison.Ordinal);
         Assert.Contains("字段 id 缺失或为空。", viewModel.ErrorMessage, StringComparison.Ordinal);
     }
 

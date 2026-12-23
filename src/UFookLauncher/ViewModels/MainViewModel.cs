@@ -415,7 +415,7 @@ public partial class MainViewModel : ViewModelBase
         catch (FormatException ex)
         {
             ProgressPercent = 0;
-            ErrorMessage = $"版本详情数据格式错误：{ex.Message}";
+            ErrorMessage = $"版本数据格式错误：{ex.Message}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

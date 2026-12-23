@@ -8,8 +8,9 @@ namespace UFookLauncher.Services;
 
 /// <summary>
 /// 下载并校验 Minecraft 版本所需文件的安装服务。
-/// 版本详情、客户端、资源索引与当前平台适用的库文件会写入游戏目录，
-/// 已存在且 SHA-1 匹配的文件会被复用，损坏或缺失的文件会被重新下载。
+/// 版本详情、客户端、资源索引、日志配置、库文件、旧版原生库归档与资源索引引用的资源对象会写入游戏目录，
+/// 已存在且 SHA-1 匹配的文件会被复用，损坏或缺失的文件会被重新下载；
+/// 旧版资源索引（<c>virtual</c> / <c>map_to_resources</c>）会额外生成对应的资源副本。
 /// </summary>
 public sealed class VersionInstallService : IVersionInstaller
 {
@@ -21,15 +22,18 @@ public sealed class VersionInstallService : IVersionInstaller
     private readonly HttpClient _httpClient;
     private readonly PlatformInfo _platform;
     private readonly int _maxConcurrency;
+    private readonly LegacyAssetMapper _legacyAssetMapper;
 
     /// <summary>创建安装服务。</summary>
     /// <param name="httpClient">用于下载文件的 HTTP 客户端，由调用方创建并管理生命周期。</param>
     /// <param name="platform">目标平台；为 <see langword="null"/> 时使用当前运行环境。</param>
     /// <param name="maxConcurrency">并发下载上限，必须大于 0。</param>
+    /// <param name="legacyAssetMapper">旧版资源映射器；为 <see langword="null"/> 时使用默认实现。</param>
     public VersionInstallService(
         HttpClient httpClient,
         PlatformInfo? platform = null,
-        int maxConcurrency = DefaultMaxConcurrency)
+        int maxConcurrency = DefaultMaxConcurrency,
+        LegacyAssetMapper? legacyAssetMapper = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         if (maxConcurrency < 1)
@@ -43,6 +47,7 @@ public sealed class VersionInstallService : IVersionInstaller
         _httpClient = httpClient;
         _platform = platform ?? PlatformInfo.Current;
         _maxConcurrency = maxConcurrency;
+        _legacyAssetMapper = legacyAssetMapper ?? new LegacyAssetMapper();
     }
 
     /// <inheritdoc />
@@ -64,8 +69,9 @@ public sealed class VersionInstallService : IVersionInstaller
         var versionJsonRelativePath = VersionPaths.VersionJson(version.Id);
         var versionJsonFullPath = ToFullPath(root, versionJsonRelativePath);
 
-        var (versionJsonBytes, versionJsonDownloaded) = await LoadOrDownloadVersionJsonAsync(
-            version,
+        var (versionJsonBytes, versionJsonDownloaded) = await LoadOrDownloadSmallFileAsync(
+            version.Url,
+            version.Sha1,
             versionJsonRelativePath,
             versionJsonFullPath,
             cancellationToken);
@@ -73,24 +79,41 @@ public sealed class VersionInstallService : IVersionInstaller
         var metadata = VersionMetadataParser.Parse(DecodeUtf8(versionJsonBytes));
         var plan = DownloadPlanBuilder.Build(version, metadata, _platform);
 
-        var workItems = plan.Items
-            .Where(static item => item.Kind != DownloadKind.VersionJson)
-            .ToList();
-        var totalItems = plan.Items.Count;
-        var totalBytes = versionJsonBytes.LongLength + workItems.Sum(static item => item.Size ?? 0);
+        var assetIndexItem = plan.Items.FirstOrDefault(static item => item.Kind == DownloadKind.AssetIndex)
+            ?? throw new FormatException("下载计划缺少资源索引项。");
+        var assetIndexFullPath = ToFullPath(root, assetIndexItem.RelativePath);
+        var (assetIndexBytes, assetIndexDownloaded) = await LoadOrDownloadSmallFileAsync(
+            assetIndexItem.Url,
+            assetIndexItem.Sha1,
+            assetIndexItem.RelativePath,
+            assetIndexFullPath,
+            cancellationToken);
+        var assetIndex = AssetIndexParser.Parse(DecodeUtf8(assetIndexBytes));
 
-        var downloadedFiles = versionJsonDownloaded ? 1 : 0;
-        var reusedFiles = versionJsonDownloaded ? 0 : 1;
-        long downloadedBytes = versionJsonDownloaded ? versionJsonBytes.LongLength : 0;
-        var completedItems = 1;
-        long completedBytes = versionJsonBytes.LongLength;
+        var assetItems = AssetDownloadPlanBuilder.Build(assetIndex);
+        var baseWorkItems = plan.Items
+            .Where(static item => item.Kind is not (DownloadKind.VersionJson or DownloadKind.AssetIndex))
+            .ToList();
+        var workItems = baseWorkItems.Concat(assetItems).ToList();
+        var totalItems = plan.Items.Count + assetItems.Count;
+        var totalBytes = versionJsonBytes.LongLength
+            + assetIndexBytes.LongLength
+            + baseWorkItems.Sum(static item => item.Size ?? 0)
+            + assetItems.Sum(static item => item.Size ?? 0);
+
+        var downloadedFiles = (versionJsonDownloaded ? 1 : 0) + (assetIndexDownloaded ? 1 : 0);
+        var reusedFiles = 2 - downloadedFiles;
+        long downloadedBytes = (versionJsonDownloaded ? versionJsonBytes.LongLength : 0)
+            + (assetIndexDownloaded ? assetIndexBytes.LongLength : 0);
+        var completedItems = 2;
+        long completedBytes = versionJsonBytes.LongLength + assetIndexBytes.LongLength;
         var progressLock = new object();
 
         progress?.Report(new VersionInstallProgress(
-            completedItems,
+            1,
             totalItems,
             versionJsonRelativePath,
-            completedBytes,
+            versionJsonBytes.LongLength,
             totalBytes));
 
         void ReportCompleted(DownloadItem item, long itemBytes)
@@ -106,6 +129,16 @@ public sealed class VersionInstallService : IVersionInstaller
                     processed,
                     totalBytes));
             }
+        }
+
+        lock (progressLock)
+        {
+            progress?.Report(new VersionInstallProgress(
+                completedItems,
+                totalItems,
+                assetIndexItem.RelativePath,
+                completedBytes,
+                totalBytes));
         }
 
         await Parallel.ForEachAsync(
@@ -131,11 +164,17 @@ public sealed class VersionInstallService : IVersionInstaller
                 ReportCompleted(item, item.Size ?? downloadedItemBytes);
             });
 
+        if (assetIndex.Virtual || assetIndex.MapToResources)
+        {
+            await _legacyAssetMapper.MapAsync(root, metadata.AssetIndex.Id, assetIndex, cancellationToken);
+        }
+
         return new VersionInstallResult(version.Id, downloadedFiles, reusedFiles, downloadedBytes);
     }
 
-    private async Task<(byte[] Bytes, bool Downloaded)> LoadOrDownloadVersionJsonAsync(
-        VersionEntry version,
+    private async Task<(byte[] Bytes, bool Downloaded)> LoadOrDownloadSmallFileAsync(
+        Uri url,
+        string expectedSha1,
         string relativePath,
         string fullPath,
         CancellationToken cancellationToken)
@@ -143,7 +182,7 @@ public sealed class VersionInstallService : IVersionInstaller
         if (File.Exists(fullPath))
         {
             var existingBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken);
-            if (Sha1Hash.Matches(version.Sha1, Sha1Hash.Compute(existingBytes)))
+            if (Sha1Hash.Matches(expectedSha1, Sha1Hash.Compute(existingBytes)))
             {
                 return (existingBytes, false);
             }
@@ -151,7 +190,7 @@ public sealed class VersionInstallService : IVersionInstaller
 
         byte[] downloadedBytes;
         using (var response = await _httpClient.GetAsync(
-                   version.Url,
+                   url,
                    HttpCompletionOption.ResponseHeadersRead,
                    cancellationToken))
         {
@@ -160,9 +199,9 @@ public sealed class VersionInstallService : IVersionInstaller
         }
 
         var actualSha1 = Sha1Hash.Compute(downloadedBytes);
-        if (!Sha1Hash.Matches(version.Sha1, actualSha1))
+        if (!Sha1Hash.Matches(expectedSha1, actualSha1))
         {
-            throw new HashMismatchException(relativePath, version.Sha1, actualSha1);
+            throw new HashMismatchException(relativePath, expectedSha1, actualSha1);
         }
 
         await WriteBytesAtomicallyAsync(fullPath, downloadedBytes, cancellationToken);

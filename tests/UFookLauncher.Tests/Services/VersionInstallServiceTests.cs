@@ -262,6 +262,206 @@ public class VersionInstallServiceTests
     }
 
     [Fact]
+    public async Task InstallAsync_WithAssets_DownloadsAssetObjectsAndCreatesLegacyVirtualCopies()
+    {
+        var fixture = CreateFixture(withAssets: true);
+        using var temp = new TempDirectory();
+        var handler = new MapHttpMessageHandler(CreateResponder(fixture.Files));
+        using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        var service = CreateService(httpClient);
+        var progress = new RecordingProgress();
+        var assetUrls = fixture.AssetHashes.Select(AssetUrl).ToList();
+        var expectedUrls = InstallFixture.WindowsUrls.Concat(assetUrls).ToList();
+
+        var result = await service.InstallAsync(fixture.Version, temp.Root, progress);
+
+        Assert.Equal(9, result.DownloadedFiles);
+        Assert.Equal(0, result.ReusedFiles);
+        Assert.Equal(9, result.TotalFiles);
+        Assert.Equal(
+            expectedUrls.Sum(url => (long)fixture.Files[url].Length),
+            result.DownloadedBytes);
+        Assert.Equal(
+            expectedUrls.Select(static url => new Uri(url)).OrderBy(static uri => uri.AbsoluteUri),
+            handler.Requested.OrderBy(static uri => uri.AbsoluteUri));
+
+        var hash1 = fixture.AssetHashes[0];
+        var hash2 = fixture.AssetHashes[1];
+        var object1Bytes = fixture.Files[AssetUrl(hash1)];
+        var object2Bytes = fixture.Files[AssetUrl(hash2)];
+        Assert.Equal(object1Bytes, await File.ReadAllBytesAsync(FullPath(temp.Root, ObjectRelativePath(hash1))));
+        Assert.Equal(object2Bytes, await File.ReadAllBytesAsync(FullPath(temp.Root, ObjectRelativePath(hash2))));
+        Assert.Equal(
+            object1Bytes,
+            await File.ReadAllBytesAsync(FullPath(temp.Root, "assets/virtual/legacy/minecraft/sounds/one.ogg")));
+        Assert.Equal(
+            object1Bytes,
+            await File.ReadAllBytesAsync(FullPath(temp.Root, "assets/virtual/legacy/minecraft/sounds/one-copy.ogg")));
+        Assert.Equal(
+            object2Bytes,
+            await File.ReadAllBytesAsync(FullPath(temp.Root, "assets/virtual/legacy/minecraft/lang/en_US.json")));
+        Assert.False(Directory.Exists(Path.Combine(temp.Root, "resources")));
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+
+        Assert.Equal(9, progress.Reports.Count);
+        Assert.Equal(1, progress.Reports[0].CompletedItems);
+        Assert.Equal("versions/1.0.0/1.0.0.json", progress.Reports[0].RelativePath);
+        Assert.Equal(2, progress.Reports[1].CompletedItems);
+        Assert.Equal("assets/indexes/legacy.json", progress.Reports[1].RelativePath);
+        Assert.Equal(9, progress.Reports[1].TotalItems);
+        Assert.Contains(progress.Reports, report => report.RelativePath == ObjectRelativePath(hash1));
+        Assert.Contains(progress.Reports, report => report.RelativePath == ObjectRelativePath(hash2));
+
+        var last = progress.Reports[^1];
+        Assert.Equal(9, last.CompletedItems);
+        Assert.Equal(last.TotalBytes, last.CompletedBytes);
+    }
+
+    [Fact]
+    public async Task InstallAsync_WithAssets_SecondRun_ReusesAllFilesWithoutRequests()
+    {
+        var fixture = CreateFixture(withAssets: true);
+        using var temp = new TempDirectory();
+        using (var firstClient = new HttpClient(new MapHttpMessageHandler(CreateResponder(fixture.Files))))
+        {
+            await CreateService(firstClient).InstallAsync(fixture.Version, temp.Root);
+        }
+
+        var secondHandler = new MapHttpMessageHandler(CreateResponder(fixture.Files));
+        using var secondClient = new HttpClient(secondHandler);
+        var result = await CreateService(secondClient).InstallAsync(fixture.Version, temp.Root);
+
+        Assert.Equal(0, result.DownloadedFiles);
+        Assert.Equal(9, result.ReusedFiles);
+        Assert.Equal(0, result.DownloadedBytes);
+        Assert.Empty(secondHandler.Requested);
+    }
+
+    [Fact]
+    public async Task InstallAsync_CorruptedAssetObject_RedownloadsOnlyThatObjectAndRepairsVirtualCopy()
+    {
+        var fixture = CreateFixture(withAssets: true);
+        using var temp = new TempDirectory();
+        using (var firstClient = new HttpClient(new MapHttpMessageHandler(CreateResponder(fixture.Files))))
+        {
+            await CreateService(firstClient).InstallAsync(fixture.Version, temp.Root);
+        }
+
+        var hash1 = fixture.AssetHashes[0];
+        var objectPath = FullPath(temp.Root, ObjectRelativePath(hash1));
+        var virtualCopyPath = FullPath(temp.Root, "assets/virtual/legacy/minecraft/sounds/one-copy.ogg");
+        await File.WriteAllTextAsync(objectPath, "broken-object");
+        await File.WriteAllTextAsync(virtualCopyPath, "broken-virtual-copy");
+
+        var secondHandler = new MapHttpMessageHandler(CreateResponder(fixture.Files));
+        using var secondClient = new HttpClient(secondHandler);
+        var result = await CreateService(secondClient).InstallAsync(fixture.Version, temp.Root);
+
+        Assert.Equal(1, result.DownloadedFiles);
+        Assert.Equal(8, result.ReusedFiles);
+        Assert.Equal([new Uri(AssetUrl(hash1))], secondHandler.Requested);
+        var objectBytes = fixture.Files[AssetUrl(hash1)];
+        Assert.Equal(objectBytes, await File.ReadAllBytesAsync(objectPath));
+        Assert.Equal(objectBytes, await File.ReadAllBytesAsync(virtualCopyPath));
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task InstallAsync_WithMapToResourcesIndex_MapsAssetsToResourcesDirectory()
+    {
+        var fixture = CreateFixture(withAssets: true, mapToResources: true);
+        using var temp = new TempDirectory();
+        using var httpClient = new HttpClient(new MapHttpMessageHandler(CreateResponder(fixture.Files)));
+        var service = CreateService(httpClient);
+
+        await service.InstallAsync(fixture.Version, temp.Root);
+
+        var hash1 = fixture.AssetHashes[0];
+        var hash2 = fixture.AssetHashes[1];
+        Assert.Equal(
+            fixture.Files[AssetUrl(hash1)],
+            await File.ReadAllBytesAsync(FullPath(temp.Root, "resources/minecraft/sounds/one.ogg")));
+        Assert.Equal(
+            fixture.Files[AssetUrl(hash2)],
+            await File.ReadAllBytesAsync(FullPath(temp.Root, "resources/minecraft/lang/en_US.json")));
+        Assert.False(Directory.Exists(Path.Combine(temp.Root, "assets", "virtual")));
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData("{ not json", "资源索引不是有效的 JSON")]
+    [InlineData("""{"objects": {"a.png": {"hash": "abc", "size": 1}}}""", "objects['a.png'].hash 不是有效的 SHA-1 十六进制摘要")]
+    [InlineData("""{"objects": []}""", "资源索引不是有效的 JSON")]
+    public async Task InstallAsync_InvalidAssetIndexJson_ThrowsFormatExceptionBeforeDownloadingOthers(
+        string indexJson,
+        string expectedMessage)
+    {
+        var fixture = CreateFixture(indexJsonOverride: indexJson);
+        using var temp = new TempDirectory();
+        var handler = new MapHttpMessageHandler(CreateResponder(fixture.Files));
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient);
+
+        var ex = await Assert.ThrowsAsync<FormatException>(
+            () => service.InstallAsync(fixture.Version, temp.Root));
+
+        Assert.Contains(expectedMessage, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            [new Uri(VersionJsonUrl), new Uri(IndexUrl)],
+            handler.Requested);
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task InstallAsync_AssetIndexHashMismatch_ThrowsBeforeDownloadingOthers()
+    {
+        var fixture = CreateFixture(withAssets: true);
+        using var temp = new TempDirectory();
+        var tamperedBytes = Encoding.UTF8.GetBytes("{\"objects\":{},\"virtual\":true}");
+        var handler = new MapHttpMessageHandler(CreateResponder(
+            fixture.Files,
+            uri => uri.ToString() == IndexUrl
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tamperedBytes) }
+                : null));
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient);
+
+        var ex = await Assert.ThrowsAsync<HashMismatchException>(
+            () => service.InstallAsync(fixture.Version, temp.Root));
+
+        Assert.Equal("assets/indexes/legacy.json", ex.RelativePath);
+        Assert.Equal(Sha1Hash.Compute(tamperedBytes), ex.ActualSha1);
+        Assert.Equal(
+            [new Uri(VersionJsonUrl), new Uri(IndexUrl)],
+            handler.Requested);
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task InstallAsync_AssetObjectHashMismatch_ThrowsAndDoesNotLeaveObjectOrPartFile()
+    {
+        var fixture = CreateFixture(withAssets: true);
+        using var temp = new TempDirectory();
+        var hash1 = fixture.AssetHashes[0];
+        var tamperedBytes = Encoding.UTF8.GetBytes("tampered-asset-object");
+        var handler = new MapHttpMessageHandler(CreateResponder(
+            fixture.Files,
+            uri => uri.ToString() == AssetUrl(hash1)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tamperedBytes) }
+                : null));
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient);
+
+        var ex = await Assert.ThrowsAsync<HashMismatchException>(
+            () => service.InstallAsync(fixture.Version, temp.Root));
+
+        Assert.Equal(ObjectRelativePath(hash1), ex.RelativePath);
+        Assert.Equal(Sha1Hash.Compute(tamperedBytes), ex.ActualSha1);
+        Assert.False(File.Exists(FullPath(temp.Root, ObjectRelativePath(hash1))));
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public void Constructor_InvalidMaxConcurrency_ThrowsArgumentOutOfRangeException()
     {
         using var httpClient = new HttpClient();
@@ -275,7 +475,10 @@ public class VersionInstallServiceTests
         int maxConcurrency = VersionInstallService.DefaultMaxConcurrency) =>
         new(httpClient, WindowsX64, maxConcurrency);
 
-    private static InstallFixture CreateFixture()
+    private static InstallFixture CreateFixture(
+        bool withAssets = false,
+        bool mapToResources = false,
+        string? indexJsonOverride = null)
     {
         static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
         static string Hash(byte[] bytes) => Sha1Hash.Compute(bytes);
@@ -288,7 +491,23 @@ public class VersionInstallServiceTests
 
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var clientBytes = Utf8("client-jar-content");
-        var indexBytes = Utf8("{\"objects\":{}}");
+        var asset1Bytes = Utf8("asset-object-one");
+        var asset2Bytes = Utf8("asset-object-two");
+        var asset1Hash = Hash(asset1Bytes);
+        var asset2Hash = Hash(asset2Bytes);
+        var indexJson = indexJsonOverride ?? (withAssets
+            ? $$"""
+              {
+                "objects": {
+                  "minecraft/sounds/one.ogg": { "hash": "{{asset1Hash}}", "size": {{Size(asset1Bytes)}} },
+                  "minecraft/sounds/one-copy.ogg": { "hash": "{{asset1Hash}}", "size": {{Size(asset1Bytes)}} },
+                  "minecraft/lang/en_US.json": { "hash": "{{asset2Hash}}", "size": {{Size(asset2Bytes)}} }
+                }
+                {{(mapToResources ? ",\n  \"map_to_resources\": true" : ",\n  \"virtual\": true")}}
+              }
+              """
+            : "{\"objects\":{}}");
+        var indexBytes = Utf8(indexJson);
         var commonBytes = Utf8("common-library");
         var winBytes = Utf8("windows-library");
         var macBytes = Utf8("mac-library");
@@ -302,6 +521,11 @@ public class VersionInstallServiceTests
         files[MacUrl] = macBytes;
         files[PlatformUrl] = platformBytes;
         files[NativesUrl] = nativesBytes;
+        if (withAssets)
+        {
+            files[AssetUrl(asset1Hash)] = asset1Bytes;
+            files[AssetUrl(asset2Hash)] = asset2Bytes;
+        }
 
         var metadataJson = $$"""
             {
@@ -366,8 +590,19 @@ public class VersionInstallServiceTests
             timestamp,
             timestamp,
             Hash(versionJsonBytes));
-        return new InstallFixture(version, files);
+        return new InstallFixture(
+            version,
+            files,
+            withAssets ? [asset1Hash, asset2Hash] : []);
     }
+
+    private static string AssetUrl(string hash) =>
+        $"https://resources.download.minecraft.net/{hash[..2]}/{hash}";
+
+    private static string ObjectRelativePath(string hash) => $"assets/objects/{hash[..2]}/{hash}";
+
+    private static string FullPath(string root, string relativePath) =>
+        Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
 
     private static string RelativePathFor(string url) => url switch
     {
@@ -396,7 +631,10 @@ public class VersionInstallServiceTests
                 : new HttpResponseMessage(HttpStatusCode.NotFound);
         };
 
-    private sealed record InstallFixture(VersionEntry Version, IReadOnlyDictionary<string, byte[]> Files)
+    private sealed record InstallFixture(
+        VersionEntry Version,
+        IReadOnlyDictionary<string, byte[]> Files,
+        IReadOnlyList<string> AssetHashes)
     {
         public static readonly IReadOnlyList<string> WindowsUrls =
         [
