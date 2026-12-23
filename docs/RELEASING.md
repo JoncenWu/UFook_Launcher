@@ -65,7 +65,7 @@ Release 发布时输出目录仅包含单个可执行文件；在 Windows 上本
 | `linux-x64` | `UFookLauncher`，50,630,701 字节（约 48.3 MiB） | `ufook-launcher-v0.1.0-linux-x64.tar.gz`，44,536,101 字节 |
 | `osx-arm64` | `UFookLauncher`，51,353,870 字节（约 49.0 MiB） | `ufook-launcher-v0.1.0-osx-arm64.tar.gz`，44,950,091 字节 |
 
-不同 SDK 修订版与原生库版本会产生少量体积差异。在 Windows 上交叉发布 Linux / macOS 时，可执行文件不会带有 Unix 执行权限位；正式产物由 Release 工作流在对应原生运行器上构建，权限正确。本地交叉产物的 tar 包用户需先执行 `chmod +x UFookLauncher`。
+不同 SDK 修订版与原生库版本会产生少量体积差异。在 Windows 上交叉发布 Linux / macOS 时，可执行文件不会带有 Unix 执行权限位；正式产物由 Release 工作流在 `ubuntu-latest` 上交叉发布 `linux-x64` 与 `osx-arm64`，并在归档前显式 `chmod +x`，权限正确。本地交叉产物的 tar 包用户需先执行 `chmod +x UFookLauncher`。
 
 ### 归档与校验（本地模拟）
 
@@ -95,7 +95,7 @@ Get-FileHash .\ufook-launcher-v0.1.0-win-x64.zip -Algorithm SHA256
    dotnet format UFookLauncher.slnx --verify-no-changes --no-restore
    ```
 
-3. 至少对 `win-x64` 发布产物执行一次启动冒烟（其他平台由原生 CI 构建，本地交叉产物无法直接运行）。
+3. 至少对 `win-x64` 发布产物执行一次启动冒烟（其余平台由 CI 交叉发布，本地交叉产物无法直接运行）。
 4. `Directory.Build.props` 的 `VersionPrefix`、`CHANGELOG.md` 的版本日期、`docs/releases/{tag}.md` 与标签名一致。
 5. 发布说明已列出下载产物、校验方式、快速开始与已知限制。
 
@@ -110,7 +110,7 @@ Get-FileHash .\ufook-launcher-v0.1.0-win-x64.zip -Algorithm SHA256
    ```
 
 3. 标签推送触发 `.github/workflows/release.yml`：
-   - `publish` 矩阵在 `windows-latest`、`ubuntu-latest`、`macos-latest` 上分别执行发布命令并归档为版本化文件名；
+   - `publish` 矩阵在 `windows-latest`（`win-x64`）与 `ubuntu-latest`（`linux-x64`，以及交叉发布的 `osx-arm64`）上执行发布命令并归档为版本化文件名；Unix 归档前显式 `chmod +x UFookLauncher` 保证执行权限；
    - `release` 作业汇总三个归档、生成 `SHA256SUMS.txt`，以 `docs/releases/v0.1.0.md` 作为发布说明创建 Release（若该文件缺失则回退 `--generate-notes`），并上传全部文件；
    - 若 Release 已存在（例如工作流重跑），会先更新标题与发布说明，再覆盖上传产物（`--clobber`）。
 4. 在 GitHub Actions 中确认 `Release` 工作流全部成功，并到 Releases 页面核对：
@@ -120,7 +120,7 @@ Get-FileHash .\ufook-launcher-v0.1.0-win-x64.zip -Algorithm SHA256
 
 ### 重跑与回滚
 
-- **重跑工作流**：在 GitHub Actions 页面选择失败的 `Release` 运行并 Re-run failed jobs；`release` 作业会更新已有 Release 并覆盖上传产物，无需重新打标签。
+- **重跑工作流**：在 GitHub Actions 页面选择失败的 `Release` 运行并 Re-run failed jobs；`release` 作业会更新已有 Release 并覆盖上传产物，无需重新打标签。若 macOS 产物发布作业因托管运行器容量不足失败（`The job was not acquired by Runner of type hosted`），当前 `osx-arm64` 已在 `ubuntu-latest` 上交叉发布以规避该问题；仍失败时重跑整个运行即可。
 - **撤回发布**：优先在 Release 页面标记为预发布或删除 Release；如需删除远端标签，先确认没有用户依赖该版本，再执行 `git push origin :refs/tags/v0.1.0`。已发布的标签尽量不要移动或复用，修复版本应递增补丁号（如 `v0.1.1`）。
 - **说明变更**：修改 `docs/releases/{tag}.md` 后，可直接编辑 GitHub Release 说明，或在 Actions 中重跑对应标签的 `release` 作业。
 

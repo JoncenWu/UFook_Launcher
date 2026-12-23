@@ -177,8 +177,9 @@ dotnet publish src/UFookLauncher/UFookLauncher.csproj \
 Release 构建产出单个自包含可执行文件（约 50 MB，已内置运行时与 Avalonia 原生库，首次运行时解压到临时目录），
 并自动剔除调试符号（含原生 PDB）。Windows PowerShell 中把续行符 `\` 替换为反引号。
 
-推送形如 `v0.1.0` 的标签会触发 Release 工作流，分别在原生 Windows、Linux、macOS 运行器构建
-`ufook-launcher-{tag}-win-x64.zip`、`ufook-launcher-{tag}-linux-x64.tar.gz`、`ufook-launcher-{tag}-osx-arm64.tar.gz`，
+推送形如 `v0.1.0` 的标签会触发 Release 工作流，在 `windows-latest` 与 `ubuntu-latest` 运行器构建
+`ufook-launcher-{tag}-win-x64.zip`、`ufook-launcher-{tag}-linux-x64.tar.gz`、`ufook-launcher-{tag}-osx-arm64.tar.gz`
+（`osx-arm64` 在 Linux 上交叉发布，归档前显式写入执行权限），
 生成 `SHA256SUMS.txt`，并创建或更新 GitHub Release（优先以 `docs/releases/{tag}.md` 作为发布说明）。
 完整打包步骤、本地归档校验、发布前检查清单与发布 / 回滚流程见 [RELEASING.md](docs/RELEASING.md)。
 

@@ -164,8 +164,9 @@
   `DebugType=none`，将 .NET 11 运行时、托管程序集与 Avalonia / SkiaSharp / HarfBuzz / ANGLE 原生库打入单个可执行文件
   （首次运行时解压原生库到临时目录）；`UFookLauncher.csproj` 的 `RemoveSymbolsFromReleasePublish` 目标在 Release
   发布时移除所有 `.pdb`（含原生 PDB）。
-- **发布工作流**（`.github/workflows/release.yml`）：推送 `v*.*.*` 标签后在 `windows-latest`、`ubuntu-latest`、
-  `macos-latest` 原生构建 `win-x64`、`linux-x64`、`osx-arm64`，归档为 `ufook-launcher-{tag}-{rid}.zip`（Windows）
+- **发布工作流**（`.github/workflows/release.yml`）：推送 `v*.*.*` 标签后在 `windows-latest` 构建 `win-x64`，
+  在 `ubuntu-latest` 构建 `linux-x64` 并交叉发布 `osx-arm64`（避免 macOS arm64 托管运行器的排队容量问题），
+  Unix 归档前显式 `chmod +x` 保留执行权限；归档为 `ufook-launcher-{tag}-{rid}.zip`（Windows）
   或 `.tar.gz`（Linux / macOS）；`release` 作业汇总产物、生成 `SHA256SUMS.txt`，优先使用 `docs/releases/{tag}.md`
   作为发布说明（缺失时创建回退自动生成），创建或更新 GitHub Release 并覆盖上传全部产物。
 - **本地打包与文档**：打包命令、归档校验、发布前检查清单、标签发布、工作流重跑与撤回步骤见
