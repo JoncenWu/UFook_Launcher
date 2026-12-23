@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 版本清单核心模型：`VersionManifest`、`VersionManifestLatest`、`VersionEntry`，以及纯函数解析器 `VersionManifestParser`（`System.Text.Json` 源生成，严格字段校验，未知字段忽略、未知版本类型保留）
+- 版本清单数据源抽象 `IVersionManifestSource` 与应用层 HTTP 实现 `HttpVersionManifestSource`（15 秒超时、`User-Agent`、`HttpClient` 复用）
+- 主窗口版本清单功能：“获取版本清单”按钮、正式版列表与选择、默认选中最新正式版，以及加载中、超时、网络失败与数据格式错误的中文提示；所选版本仅保存在内存
+- 版本清单解析器单元测试（21 个用例）
+- `HttpVersionManifestSource` 单元测试：非 2xx 状态码与请求超时路径（伪 `HttpMessageHandler`，不访问真实网络）
+
 ## [0.1.0] - 2026-12-19
 
 ### 新增

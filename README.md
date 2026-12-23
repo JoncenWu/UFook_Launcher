@@ -17,8 +17,8 @@
 
 UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于 Avalonia 与 .NET 构建，目标是在 Windows、macOS 与 Linux 上提供一致的游戏管理体验。
 
-> **当前状态：项目骨架阶段。** 仓库已包含 AVALONIA + MVVM 应用骨架、核心领域逻辑与测试基础设施；
-> 版本清单获取、游戏下载、账户认证与游戏进程启动等核心功能尚未实现，详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
+> **当前状态：早期开发阶段。** 仓库已包含 Avalonia + MVVM 应用骨架、核心领域逻辑与测试基础设施，
+> 以及版本清单获取与版本选择；游戏下载、账户认证与游戏进程启动等核心功能尚未实现，详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
 
 ## 功能状态
 
@@ -27,7 +27,7 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 | 启动器界面骨架（Avalonia + MVVM） | ✅ 已完成（基础） |
 | 各平台默认游戏目录解析 | ✅ 已完成 |
 | Minecraft 正式版版本号解析与比较 | ✅ 已完成 |
-| 版本清单获取与解析 | 🚧 规划中 |
+| 版本清单获取与解析 | ✅ 已完成 |
 | 游戏资源下载与完整性校验 | 🚧 规划中 |
 | 微软 / 离线账户认证 | 🚧 规划中 |
 | Java 运行时探测与管理 | 🚧 规划中 |
@@ -51,9 +51,10 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 │   ├── workflows/               # CI 与 Release 工作流
 │   └── dependabot.yml           # 依赖自动更新
 ├── docs/
-│   └── ARCHITECTURE.md          # 架构说明与路线图
+│   ├── ARCHITECTURE.md          # 架构说明与路线图
+│   └── plans/                   # 迭代开发计划
 ├── src/
-│   ├── UFookLauncher/           # Avalonia 桌面应用（视图 + 视图模型）
+│   ├── UFookLauncher/           # Avalonia 桌面应用（视图 + 视图模型 + 服务）
 │   └── UFookLauncher.Core/      # 与 UI 无关的核心领域逻辑
 ├── tests/
 │   └── UFookLauncher.Tests/     # 单元测试
