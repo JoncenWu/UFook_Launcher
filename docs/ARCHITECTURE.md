@@ -150,6 +150,27 @@
 | 日志显示上限 | 视图模型保留最近 500 行并拼接为 `GameLogText` | 控制长日志的内存与界面渲染开销，同时保留最新诊断信息 |
 | 资源对象下载 | 解析资源索引后按哈希去重，与版本文件共用同一并发下载与 SHA-1 校验流程；URL 由哈希推导为 `resources.download.minecraft.net/{前两位}/{hash}` | 旧版索引常出现多个名称共享同一对象（如 1.8 索引 734 个名称对应 722 个对象），去重避免重复下载；不信任索引中的额外地址字段 |
 | 旧版资源映射 | 下载完成后按索引标志复制对象到 `assets/virtual/{id}/{资源名}`（`virtual`）或 `resources/{资源名}`（`map_to_resources`）；目标 SHA-1 一致则跳过，否则 `.part` 原子替换 | 兼容旧版客户端读取虚拟资源 / 资源目录的方式；重复安装无需重新复制，副本损坏时可自动修复 |
+| 发布形态 | 自包含单文件 + 内置原生库（首次运行解压）+ 单文件压缩 + Release 剔除 PDB | 用户无需安装 .NET 或处理散落依赖；三个 RID 各产出一个约 50 MB 的可执行文件，归档约 43–45 MB |
+| 发布触发与产物 | 推送 `v*.*.*` 标签 → 原生 Windows / Linux / macOS 矩阵构建 → 版本化归档与 `SHA256SUMS.txt` → GitHub Release | 原生构建保留 Linux 执行权限并确保平台二进制正确；版本化文件名便于归档与核对；校验和便于验证完整性 |
+| 发布说明 | 优先使用仓库内 `docs/releases/{tag}.md`，缺失时创建回退 `--generate-notes`；重复运行更新标题与说明并覆盖上传 | 发布说明随仓库评审与版本化；工作流重跑幂等，已发布标签不移动，修复递增补丁版本 |
+
+## 打包与发布
+
+- **版本号**：根目录 `Directory.Build.props` 的 `VersionPrefix`（当前 `0.1.0`）统一提供程序集版本与
+  `LauncherInfo.Version`；发布以 `v{VersionPrefix}` 标签触发，标签与 `CHANGELOG.md` 版本日期、
+  `docs/releases/{tag}.md` 保持一致。
+- **发布配置**：`dotnet publish src/UFookLauncher/UFookLauncher.csproj -c Release -r <rid> --self-contained true`
+  配合 `PublishSingleFile=true`、`IncludeNativeLibrariesForSelfExtract=true`、`EnableCompressionInSingleFile=true`、
+  `DebugType=none`，将 .NET 11 运行时、托管程序集与 Avalonia / SkiaSharp / HarfBuzz / ANGLE 原生库打入单个可执行文件
+  （首次运行时解压原生库到临时目录）；`UFookLauncher.csproj` 的 `RemoveSymbolsFromReleasePublish` 目标在 Release
+  发布时移除所有 `.pdb`（含原生 PDB）。
+- **发布工作流**（`.github/workflows/release.yml`）：推送 `v*.*.*` 标签后在 `windows-latest`、`ubuntu-latest`、
+  `macos-latest` 原生构建 `win-x64`、`linux-x64`、`osx-arm64`，归档为 `ufook-launcher-{tag}-{rid}.zip`（Windows）
+  或 `.tar.gz`（Linux / macOS）；`release` 作业汇总产物、生成 `SHA256SUMS.txt`，优先使用 `docs/releases/{tag}.md`
+  作为发布说明（缺失时创建回退自动生成），创建或更新 GitHub Release 并覆盖上传全部产物。
+- **本地打包与文档**：打包命令、归档校验、发布前检查清单、标签发布、工作流重跑与撤回步骤见
+  [RELEASING.md](RELEASING.md)；发布说明位于 `docs/releases/`（当前 [`v0.1.0.md`](releases/v0.1.0.md)）。
+  平台产物当前未签名 / 未公证，macOS 仅提供 Apple Silicon 构建且需终端运行。
 
 ## 后续模块规划
 
@@ -173,3 +194,5 @@
 - [x] 启动 Minecraft 并显示游戏日志
 - [x] 资源对象下载与旧版资源映射
 - [ ] 首次正式版本发布（v0.1.0）
+  - [x] 打包配置、发布工作流、发布说明与发布指南
+  - [ ] 打 `v0.1.0` 标签触发 Release 工作流并核对产物

@@ -17,9 +17,10 @@
 
 UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于 Avalonia 与 .NET 构建，目标是在 Windows、macOS 与 Linux 上提供一致的游戏管理体验。
 
-> **当前状态：早期开发阶段。** 仓库已包含 Avalonia + MVVM 应用骨架、核心领域逻辑与测试基础设施，
-> 以及版本清单获取、版本选择、客户端 / 库文件 / 资源索引 / 资源对象的下载校验、离线 / Microsoft 账户登录、
-> 游戏目录设置、Java 运行时检测 / 下载与游戏进程启动（含日志转发与停止），详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
+> **当前状态：v0.1.0 发布候选。** 已实现版本清单获取与版本选择、客户端 / 库文件 / 资源索引 / 资源对象及旧版资源映射的下载校验、
+> 离线 / Microsoft 账户登录、游戏目录设置、Java 运行时检测 / 下载与游戏进程启动（含日志转发与停止）。
+> v0.1.0 的打包产物、运行方式与已知限制见 [v0.1.0 发布说明](docs/releases/v0.1.0.md)，打包与发布流程见 [RELEASING.md](docs/RELEASING.md)。
+> 功能状态详见[功能状态](#功能状态)与[路线图](docs/ARCHITECTURE.md#路线图)。
 
 ## 功能状态
 
@@ -36,6 +37,7 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 | Microsoft 账户（设备码 OAuth、令牌刷新与本地会话存储） | ✅ 已完成（需配置客户端 ID） |
 | Java 运行时探测与管理 | ✅ 已完成（按版本要求检测匹配本机 Java，缺失时从 Adoptium 下载 Temurin JRE 至游戏目录托管区域） |
 | 游戏进程启动与日志转发 | ✅ 已完成（按版本参数组装类路径与 JVM / 游戏参数、解压旧版原生库、启动 Java 进程、转发 stdout / stderr 并支持停止） |
+| 跨平台打包与发布 | ✅ 已完成（win-x64 / linux-x64 / osx-arm64 自包含单文件、`SHA256SUMS.txt`、发布说明与打包发布指南；待打标签发布） |
 
 ## 技术栈
 
@@ -56,7 +58,9 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 │   └── dependabot.yml           # 依赖自动更新
 ├── docs/
 │   ├── ARCHITECTURE.md          # 架构说明与路线图
-│   └── plans/                   # 迭代开发计划
+│   ├── RELEASING.md             # 打包与发布指南
+│   ├── plans/                   # 迭代开发计划
+│   └── releases/                # 版本发布说明
 ├── src/
 │   ├── UFookLauncher/           # Avalonia 桌面应用（视图 + 视图模型 + 服务）
 │   └── UFookLauncher.Core/      # 与 UI 无关的核心领域逻辑
@@ -72,7 +76,17 @@ UFook Launcher 是一个面向 Minecraft 的跨平台启动器，桌面端基于
 
 ### 环境要求
 
-- [.NET SDK 11.0](https://dotnet.microsoft.com/download) 或更高版本
+- [.NET SDK 11.0](https://dotnet.microsoft.com/download) 或更高版本（仅从源码运行 / 打包需要；使用发布包无需安装 .NET）
+
+### 使用发布包（v0.1.0）
+
+发布包为自包含单文件（已内置 .NET 11 运行时与原生库）：
+
+- **Windows x64**：解压 `ufook-launcher-v0.1.0-win-x64.zip` 后双击 `UFookLauncher.exe`。
+- **Linux x64 / macOS Apple Silicon（arm64）**：解压对应 `.tar.gz` 后执行 `chmod +x UFookLauncher && ./UFookLauncher`。
+
+产物命名、SHA-256 校验（`SHA256SUMS.txt`）与系统限制见 [v0.1.0 发布说明](docs/releases/v0.1.0.md)，
+发布就绪后可从 [GitHub Releases](https://github.com/JoncenWu/UFook_Launcher/releases) 下载。
 
 ### 克隆与运行
 
@@ -147,16 +161,26 @@ Microsoft 账户访问令牌缺失或 5 分钟内过期时会在启动前自动�
 dotnet test UFookLauncher.slnx -c Release
 ```
 
-### 发布自包含单文件
+### 打包与发布自包含单文件
 
 ```bash
 # 以 Windows x64 为例；其他 RID：linux-x64、osx-arm64
-dotnet publish src/UFookLauncher/UFookLauncher.csproj ^
-  -c Release -r win-x64 --self-contained true ^
-  -p:PublishSingleFile=true -o publish
+dotnet publish src/UFookLauncher/UFookLauncher.csproj \
+  -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true \
+  -p:DebugType=none \
+  -o publish
 ```
 
-推送形如 `v0.1.0` 的标签会触发发布工作流，自动构建 `win-x64`、`linux-x64`、`osx-arm64` 三个平台的产物并创建 GitHub Release。
+Release 构建产出单个自包含可执行文件（约 50 MB，已内置运行时与 Avalonia 原生库，首次运行时解压到临时目录），
+并自动剔除调试符号（含原生 PDB）。Windows PowerShell 中把续行符 `\` 替换为反引号。
+
+推送形如 `v0.1.0` 的标签会触发 Release 工作流，分别在原生 Windows、Linux、macOS 运行器构建
+`ufook-launcher-{tag}-win-x64.zip`、`ufook-launcher-{tag}-linux-x64.tar.gz`、`ufook-launcher-{tag}-osx-arm64.tar.gz`，
+生成 `SHA256SUMS.txt`，并创建或更新 GitHub Release（优先以 `docs/releases/{tag}.md` 作为发布说明）。
+完整打包步骤、本地归档校验、发布前检查清单与发布 / 回滚流程见 [RELEASING.md](docs/RELEASING.md)。
 
 ## 参与贡献
 
