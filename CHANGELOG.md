@@ -51,7 +51,7 @@
 #### 打包与发布
 
 - 应用项目 Release 发布时剔除调试符号（含 SkiaSharp / HarfBuzzSharp 原生 PDB）；打包采用自包含单文件，内置 .NET 运行时与原生库并启用压缩
-- Release 工作流：推送 `v*.*.*` 标签后在 Windows、Linux、macOS 原生运行器构建 `win-x64`、`linux-x64`、`osx-arm64`，产物按版本命名（`ufook-launcher-{tag}-{rid}`），自动生成 `SHA256SUMS.txt`；创建或更新 GitHub Release 时优先使用 `docs/releases/{tag}.md` 作为发布说明，缺失时回退自动生成
+- Release 工作流：推送 `v*.*.*` 标签后在 Windows 与 Linux 运行器构建 `win-x64`、`linux-x64` 并交叉发布 `osx-arm64`（归档前显式赋予可执行权限），产物按版本命名（`ufook-launcher-{tag}-{rid}`），自动生成 `SHA256SUMS.txt`；创建或更新 GitHub Release 时优先使用 `docs/releases/{tag}.md` 作为发布说明，缺失时回退自动生成
 - 新增 `docs/releases/v0.1.0.md` 发布说明与 `docs/RELEASING.md` 打包与发布指南；`README.md` 与 `docs/ARCHITECTURE.md` 同步发布流程、产物与已知限制
 - 质量保障：525 项单元测试（覆盖核心模型与解析、规则求值、下载与资源计划、安装服务与旧版映射、账户认证、会话 / 配置存储、Java 探测与运行时安装、启动计划 / 原生库提取 / 游戏进程与日志、视图模型命令与错误映射）；CI 在 Ubuntu 与 Windows 上执行 Release 构建与测试
 

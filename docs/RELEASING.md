@@ -133,4 +133,4 @@ Get-FileHash .\ufook-launcher-v0.1.0-win-x64.zip -Algorithm SHA256
 ## 当前版本待办（v0.1.0）
 
 - [x] 打包配置、发布工作流、发布说明与发布指南
-- [ ] 打 `v0.1.0` 标签触发 Release 工作流并核对四个发布资产
+- [x] 打 `v0.1.0` 标签触发 Release 工作流并核对四个发布资产（`osx-arm64` 已改为在 `ubuntu-latest` 交叉发布）
