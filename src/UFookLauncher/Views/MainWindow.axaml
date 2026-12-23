@@ -4,13 +4,13 @@
         xmlns:minecraft="using:UFookLauncher.Core.Minecraft"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="880" d:DesignHeight="560"
+        mc:Ignorable="d" d:DesignWidth="880" d:DesignHeight="640"
         x:Class="UFookLauncher.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/icon.ico"
         Title="UFook Launcher"
-        Width="880" Height="560"
-        MinWidth="720" MinHeight="480"
+        Width="880" Height="640"
+        MinWidth="720" MinHeight="520"
         WindowStartupLocation="CenterScreen">
 
     <Design.DataContext>
@@ -27,10 +27,60 @@
 
         <Grid Grid.Row="1" ColumnDefinitions="*,360" ColumnSpacing="32">
 
-            <StackPanel Grid.Column="0" Spacing="10">
-                <TextBlock Text="游戏目录" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
-                <TextBlock Text="{Binding GameDirectory}" FontSize="16" TextWrapping="Wrap" />
-            </StackPanel>
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="16">
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="账户" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
+                        <TextBlock Text="未登录" FontSize="16" IsVisible="{Binding !HasAccount}" />
+                        <StackPanel Spacing="2" IsVisible="{Binding HasAccount}">
+                            <TextBlock Text="{Binding AccountDisplayName}" FontSize="16" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding AccountKindText}" FontSize="12" Opacity="0.7" />
+                            <TextBlock Text="{Binding AccountIdText}" FontSize="12" Opacity="0.55"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="离线登录" FontSize="12" Opacity="0.7" />
+                        <TextBox Text="{Binding OfflineUsername, Mode=TwoWay}"
+                                 PlaceholderText="用户名（3-16 位字母、数字或下划线）"
+                                 IsEnabled="{Binding !IsAuthenticating}" />
+                        <Button Content="离线登录"
+                                Command="{Binding SignInOfflineCommand}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Microsoft 登录" FontSize="12" Opacity="0.7" />
+                        <Button Content="微软登录"
+                                Command="{Binding SignInMicrosoftCommand}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                        <Button Content="取消微软登录"
+                                Command="{Binding SignInMicrosoftCancelCommand}"
+                                IsVisible="{Binding IsMicrosoftSignInPending}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                        <TextBlock Text="{Binding MicrosoftSignInPrompt}"
+                                   IsVisible="{Binding IsMicrosoftSignInPending}"
+                                   FontSize="12" TextWrapping="Wrap" Opacity="0.85" />
+                    </StackPanel>
+
+                    <Button Content="退出账户"
+                            Command="{Binding SignOutCommand}"
+                            IsVisible="{Binding HasAccount}"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center" />
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="游戏目录" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
+                        <TextBlock Text="{Binding GameDirectory}" FontSize="14" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
 
             <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
