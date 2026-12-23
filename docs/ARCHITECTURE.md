@@ -19,7 +19,7 @@
                            │ 项目引用
 ┌──────────────────────────▼──────────────────────┐
 │  src/UFookLauncher.Core（核心库，无 UI 依赖）     │
-│  LauncherInfo · Minecraft/ · Paths/ · （规划模块）│
+│  LauncherInfo · Minecraft/ · Paths/ · Hashing/ · （规划模块）  │
 └─────────────────────────────────────────────────┘
                            ▲
                            │ 项目引用
@@ -31,11 +31,15 @@
 ### `src/UFookLauncher`（表现层）
 
 - 入口：`Program.cs` 配置 Avalonia 应用构建器（平台探测、Inter 字体、开发者工具）。
-- 组合根：`App.axaml.cs` 在 `OnFrameworkInitializationCompleted` 中创建并复用 `HttpClient`，
-  注入 `HttpVersionManifestSource` 与 `MainViewModel` 后创建主窗口。
-- 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑。
+- 组合根：`App.axaml.cs` 创建两个复用的 `HttpClient`（清单获取约 15 秒超时、文件下载约 10 分钟超时），
+  注入 `HttpVersionManifestSource`、`VersionInstallService` 与 `MainViewModel` 后创建主窗口，
+  退出时一并释放。
+- 视图：`Views/` 下的 AXAML，启用编译绑定（`x:DataType`），不包含业务逻辑；主窗口提供版本清单加载与
+  选择、下载并校验按钮、进度条、取消按钮与状态 / 错误提示。
 - 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）。
-- 服务：`Services/` 下的 `HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析。
+- 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
+  `Services/VersionInstallService` 实现版本文件安装：复用已校验文件、并发下载并流式计算 SHA-1、
+  临时文件校验通过后原子替换，支持进度回报与取消。
 - `ViewLocator`：按命名约定将 `XxxViewModel` 映射到 `XxxView`（供后续页面导航使用）。
 
 ### `src/UFookLauncher.Core`（核心库）
@@ -49,20 +53,28 @@
 | `UFookLauncher.Core.Minecraft` | `VersionManifest`、`VersionManifestLatest`、`VersionEntry` | 版本清单模型（`latest` 信息与版本条目） |
 | `UFookLauncher.Core.Minecraft` | `VersionManifestParser` | 版本清单 JSON 解析（`System.Text.Json` 源生成，纯函数） |
 | `UFookLauncher.Core.Minecraft` | `IVersionManifestSource` | 版本清单数据源抽象（HTTP 实现位于应用层） |
+| `UFookLauncher.Core.Minecraft` | `VersionMetadata`、`DownloadInfo`、`AssetIndexInfo`、`JavaVersionInfo`、`Library`、`LibraryDownloads`、`LibraryRule`、`RuleAction`、`OsCondition` | 版本详情模型（下载信息、库条目、平台规则与 `natives` 映射） |
+| `UFookLauncher.Core.Minecraft` | `VersionMetadataParser` | 版本详情 JSON 解析（源生成、字段与路径校验，兼容旧版 `disallow`） |
+| `UFookLauncher.Core.Minecraft` | `PlatformInfo`、`RuleEvaluator` | 运行平台信息与库规则求值（操作系统、架构、版本正则、feature） |
+| `UFookLauncher.Core.Minecraft` | `VersionPaths` | 版本相关相对路径推导与路径段 / 相对路径安全校验 |
+| `UFookLauncher.Core.Minecraft` | `DownloadKind`、`DownloadItem`、`DownloadPlan`、`DownloadPlanBuilder` | 下载计划模型与按平台生成下载计划的纯函数 |
+| `UFookLauncher.Core.Minecraft` | `IVersionInstaller`、`VersionInstallProgress`、`VersionInstallResult` | 版本文件安装抽象及进度 / 结果模型 |
+| `UFookLauncher.Core.Hashing` | `Sha1Hash`、`HashMismatchException` | SHA-1 计算、比较、十六进制校验与校验失败异常 |
 | `UFookLauncher.Core.Paths` | `GameDirectoryResolver`、`OperatingSystemKind` | 按平台推导默认游戏目录 |
 
 依赖规则：
 
 - **不得**引用 Avalonia、CommunityToolkit.Mvvm 或其他 UI 相关包。
-- 平台相关的输入（`homeDirectory`、`appDataDirectory`）通过方法参数传入；
-  仅在最外层提供 `ResolveForCurrentUser()` 之类的便捷入口读取真实环境。
+- 核心层仅使用 BCL（`System.Text.Json`、`System.Security.Cryptography`、`System.Runtime.InteropServices` 等），
+  不直接访问网络或文件系统；平台相关的输入（`homeDirectory`、`appDataDirectory`、`PlatformInfo`）通过
+  方法参数传入，仅在最外层提供 `ResolveForCurrentUser()` / `PlatformInfo.Current` 之类的便捷入口读取真实环境。
 
 ### `tests/UFookLauncher.Tests`（测试）
 
-- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`，应用层服务对应 `Services/`。
-- 使用 xUnit，通过 `[Theory]` + `[InlineData]` 覆盖边界条件。
-- 除引用 `UFookLauncher.Core` 外，同时引用 `UFookLauncher` 以覆盖应用层服务；
-  HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，不访问真实网络与用户环境。
+- 目录结构与源码保持镜像：核心层对应 `Minecraft/`、`Paths/`、`Hashing/`，应用层对应 `Services/`、`ViewModels/`。
+- 使用 xUnit，通过 `[Theory]` + `[InlineData]` / `[MemberData]` 覆盖边界条件。
+- 除引用 `UFookLauncher.Core` 外，同时引用 `UFookLauncher` 以覆盖应用层服务与视图模型；
+  HTTP 相关测试通过自定义 `HttpMessageHandler` 伪造响应，安装测试使用临时目录，不访问真实网络与用户环境。
 
 ## 关键决策
 
@@ -74,13 +86,17 @@
 | 包版本管理 | NuGet 中央包版本管理 | 多项目共享版本，升级只需修改一处 |
 | 解决方案格式 | `.slnx` | 简洁的 XML 解决方案格式，兼容 `dotnet` CLI 与现代 IDE |
 | 版本清单解析 | `System.Text.Json` 源生成 | BCL 内置无需新包；源生成上下文对裁剪与 NativeAOT 友好 |
+| 下载完整性校验 | SHA-1 流式校验 + `*.part` 临时文件校验通过后原子替换 | 与 Mojang 元数据一致；校验失败不覆盖已有文件、不留下半成品 |
+| 并发下载 | `Parallel.ForEachAsync`（默认 4 并发） | 库文件较多时缩短总耗时，并发上限可控且支持取消 |
+| 下载客户端 | 组合根独立 `HttpClient`（约 10 分钟超时） | 清单获取的 15 秒超时不误伤客户端等大文件，两者共用一个实例复用连接 |
+| 已存在文件 | SHA-1 匹配即复用，缺失或损坏项按需下载 | 支持失败重试与增量补齐，避免重复下载 |
 
 ## 后续模块规划
 
 | 阶段 | 模块 | 说明 |
 | --- | --- | --- |
 | M1 | 版本清单 | 获取并解析 Mojang 版本清单（`version_manifest`），列出可选版本 |
-| M2 | 下载与校验 | 按版本 JSON 下载客户端、资源索引与库文件，支持 SHA-1 校验与并发下载 |
+| M2 | 下载与校验 | 解析版本详情并按平台规则生成下载计划，并发下载客户端、资源索引与库文件并进行 SHA-1 校验（资源对象文件后续补全） |
 | M3 | 账户认证 | 离线用户名与 Microsoft OAuth 流程；令牌安全存储 |
 | M4 | Java 运行时 | 探测本机 Java，支持按版本要求选择或下载合适的运行时 |
 | M5 | 启动游戏 | 组装类路径、JVM 参数与游戏参数，启动进程并转发日志 |
@@ -90,7 +106,7 @@
 - [x] 项目骨架、核心库、测试与 CI
 - [ ] 游戏目录设置界面与配置持久化
 - [x] 版本清单获取与版本选择
-- [ ] 下载器与完整性校验
+- [x] 下载器与完整性校验（客户端、库文件与资源索引）
 - [ ] 离线 / 微软账户登录
 - [ ] Java 运行时检测与下载
 - [ ] 启动 Minecraft 并显示游戏日志

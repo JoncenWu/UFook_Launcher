@@ -14,6 +14,12 @@
 - 主窗口版本清单功能：“获取版本清单”按钮、正式版列表与选择、默认选中最新正式版，以及加载中、超时、网络失败与数据格式错误的中文提示；所选版本仅保存在内存
 - 版本清单解析器单元测试（21 个用例）
 - `HttpVersionManifestSource` 单元测试：非 2xx 状态码与请求超时路径（伪 `HttpMessageHandler`，不访问真实网络）
+- 版本详情核心模型 `VersionMetadata`、`DownloadInfo`、`AssetIndexInfo`、`JavaVersionInfo`、`Library`、`LibraryDownloads`、`LibraryRule`、`RuleAction`、`OsCondition`，以及纯函数解析器 `VersionMetadataParser`（`System.Text.Json` 源生成、字段与路径校验、忽略未知字段、兼容旧版 `disallow` 动作）
+- 平台规则求值 `PlatformInfo` / `RuleEvaluator`（操作系统、架构、版本正则、feature 与规则顺序）、路径推导与安全校验 `VersionPaths`、下载计划构建 `DownloadPlanBuilder`（版本详情 JSON、客户端、资源索引、库文件与旧版 `natives` 分类器）
+- SHA-1 计算与比较工具 `Sha1Hash`、校验失败异常 `HashMismatchException`，以及安装抽象 `IVersionInstaller` 与进度 / 结果模型
+- 应用层 `VersionInstallService`：复用已通过校验的本地文件、缺失或损坏文件并发下载（默认 4 并发）、流式 SHA-1 校验、`*.part` 临时文件校验通过后原子替换、进度回报与取消；组合根新增独立下载 `HttpClient`（约 10 分钟超时、`User-Agent`）
+- 主窗口下载校验功能：“下载并校验版本”按钮、取消按钮、进度条与进度文本；下载期间禁用版本切换与清单刷新，并针对超时、网络失败、完整性校验失败、数据格式错误与写入失败提供中文提示
+- 版本详情解析器、规则求值、下载计划、SHA-1、`VersionInstallService`（哈希不符、非 2xx、取消、复用、损坏重下、并发上限）与 `MainViewModel` 命令测试（总计 117 项单元测试）
 
 ## [0.1.0] - 2026-12-19
 
