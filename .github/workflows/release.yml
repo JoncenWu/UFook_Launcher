@@ -56,7 +56,7 @@ jobs:
         run: Compress-Archive -Path publish/* -DestinationPath "ufook-launcher-${env:TAG}-${{ matrix.rid }}.zip"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ufook-launcher-${{ env.TAG }}-${{ matrix.rid }}
           path: |
