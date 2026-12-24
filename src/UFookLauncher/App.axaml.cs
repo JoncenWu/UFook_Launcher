@@ -50,7 +50,8 @@ public partial class App : Application
                     gameLauncher,
                     accountStore,
                     configStore,
-                    microsoftAuthFlow),
+                    microsoftAuthFlow,
+                    installedVersionScanner: new InstalledVersionScanner()),
             };
             desktop.Exit += (_, _) =>
             {

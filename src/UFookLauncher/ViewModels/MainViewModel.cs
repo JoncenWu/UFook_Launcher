@@ -14,13 +14,12 @@ using UFookLauncher.Services;
 namespace UFookLauncher.ViewModels;
 
 /// <summary>
-/// 主窗口视图模型：展示环境信息，获取与选择 Minecraft 正式版，下载校验所选版本文件，
-/// 管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），按版本要求检测、匹配或
-/// 下载 Java 运行时，并组装启动参数、运行游戏进程与转发游戏日志。
+/// 主窗口视图模型：展示环境信息，获取、搜索与筛选 Minecraft 版本清单并标记已安装版本，
+/// 下载校验所选版本文件，管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），
+/// 按版本要求检测、匹配或下载 Java 运行时，并组装启动参数、运行游戏进程与转发游戏日志。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
 {
-    private const string ReleaseType = "release";
     private static readonly TimeSpan TokenRefreshMargin = TimeSpan.FromMinutes(5);
 
     private readonly IVersionManifestSource _versionManifestSource;
@@ -32,10 +31,15 @@ public partial class MainViewModel : ViewModelBase
     private readonly IAccountStore _accountStore;
     private readonly IConfigStore _configStore;
     private readonly MicrosoftAuthFlow? _microsoftAuthFlow;
+    private readonly IInstalledVersionScanner? _installedVersionScanner;
     private readonly PlatformInfo _platform;
     private readonly string _defaultGameDirectory;
     private readonly object _gameLogGate = new();
     private readonly Dictionary<string, VersionMetadata> _versionMetadataCache = new(StringComparer.Ordinal);
+    private IReadOnlyList<VersionEntry> _allVersions = [];
+    private HashSet<string> _installedVersionIds = new(StringComparer.Ordinal);
+    private bool _hasLoadedVersions;
+    private bool _isApplyingVersionFilter;
 
     /// <summary>游戏日志保留的最大行数。</summary>
     public const int MaxGameLogLines = 500;
@@ -53,7 +57,8 @@ public partial class MainViewModel : ViewModelBase
                 new ProcessJavaRuntimeProbe()),
             new GameLaunchService(),
             JsonAccountStore.CreateDefault(),
-            JsonConfigStore.CreateDefault())
+            JsonConfigStore.CreateDefault(),
+            installedVersionScanner: new InstalledVersionScanner())
     {
     }
 
@@ -68,6 +73,7 @@ public partial class MainViewModel : ViewModelBase
     /// <param name="configStore">启动器配置存储。</param>
     /// <param name="microsoftAuthFlow">Microsoft 登录流程；未配置客户端 ID 时为 <see langword="null"/>。</param>
     /// <param name="platform">目标平台信息；为 <see langword="null"/> 时使用当前运行环境。</param>
+    /// <param name="installedVersionScanner">已安装版本扫描器；为 <see langword="null"/> 时不标记任何版本已安装。</param>
     public MainViewModel(
         IVersionManifestSource versionManifestSource,
         IVersionMetadataSource versionMetadataSource,
@@ -78,7 +84,8 @@ public partial class MainViewModel : ViewModelBase
         IAccountStore accountStore,
         IConfigStore configStore,
         MicrosoftAuthFlow? microsoftAuthFlow = null,
-        PlatformInfo? platform = null)
+        PlatformInfo? platform = null,
+        IInstalledVersionScanner? installedVersionScanner = null)
     {
         ArgumentNullException.ThrowIfNull(versionManifestSource);
         ArgumentNullException.ThrowIfNull(versionMetadataSource);
@@ -97,14 +104,15 @@ public partial class MainViewModel : ViewModelBase
         _accountStore = accountStore;
         _configStore = configStore;
         _microsoftAuthFlow = microsoftAuthFlow;
+        _installedVersionScanner = installedVersionScanner;
         _platform = platform ?? PlatformInfo.Current;
         _defaultGameDirectory = GameDirectoryResolver.ResolveForCurrentUser();
         GameDirectory = _defaultGameDirectory;
         GameDirectoryInput = _defaultGameDirectory;
     }
 
-    /// <summary>已加载的正式版版本条目，保持清单原始顺序。</summary>
-    public ObservableCollection<VersionEntry> Versions { get; } = [];
+    /// <summary>当前筛选结果中的版本列表项，保持清单原始顺序。</summary>
+    public ObservableCollection<VersionListItem> Versions { get; } = [];
 
     /// <summary>最近一次检测到的 Java 运行时展示列表。</summary>
     public ObservableCollection<JavaRuntimeItem> DetectedJavaRuntimes { get; } = [];
@@ -127,7 +135,26 @@ public partial class MainViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
     [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchHintText))]
-    public partial VersionEntry? SelectedVersion { get; set; }
+    public partial VersionListItem? SelectedVersion { get; set; }
+
+    /// <summary>版本号搜索关键词；去除首尾空白后为空表示不过滤，匹配不区分大小写。</summary>
+    [ObservableProperty]
+    public partial string VersionSearchText { get; set; } = string.Empty;
+
+    /// <summary>当前版本类型筛选选项；默认为仅正式版。</summary>
+    [ObservableProperty]
+    public partial VersionTypeOption? SelectedVersionType { get; set; } = VersionTypeOption.Release;
+
+    /// <summary>版本列表为空时显示的提示文本；区分尚未加载与筛选无结果。</summary>
+    [ObservableProperty]
+    public partial string VersionListEmptyText { get; set; } =
+        "尚未加载版本清单，点击“获取版本清单”加载版本列表。";
+
+    [ObservableProperty]
+    public partial bool IsVersionListEmpty { get; set; } = true;
+
+    /// <summary>版本类型筛选下拉框可选项。</summary>
+    public IReadOnlyList<VersionTypeOption> VersionTypeOptions => VersionTypeOption.Options;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LoadVersionsCommand))]
@@ -322,23 +349,17 @@ public partial class MainViewModel : ViewModelBase
         try
         {
             var manifest = await _versionManifestSource.FetchAsync(cancellationToken);
-            var releases = manifest.Versions
-                .Where(static version => string.Equals(version.Type, ReleaseType, StringComparison.Ordinal))
-                .ToList();
+            _allVersions = manifest.Versions;
+            _hasLoadedVersions = true;
+            _installedVersionIds = ScanInstalledVersionIds();
 
-            Versions.Clear();
-            foreach (var release in releases)
-            {
-                Versions.Add(release);
-            }
+            ApplyVersionFilter(preferredId: manifest.Latest.Release);
 
-            SelectedVersion = releases.FirstOrDefault(version =>
-                    string.Equals(version.Id, manifest.Latest.Release, StringComparison.Ordinal))
-                ?? releases.FirstOrDefault();
-
-            StatusMessage = SelectedVersion is null
-                ? "已获取版本清单，但其中没有可选的正式版。"
-                : $"已加载 {Versions.Count} 个正式版，当前选择 {SelectedVersion.Id}。";
+            StatusMessage = SelectedVersion is not null
+                ? BuildLoadedStatusMessage()
+                : _allVersions.Count == 0
+                    ? "已获取版本清单，但清单为空。"
+                    : "已加载版本清单，但没有符合当前搜索或筛选条件的版本。";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -367,7 +388,7 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanInstallVersion), IncludeCancelCommand = true)]
     private async Task InstallVersionAsync(CancellationToken cancellationToken)
     {
-        var version = SelectedVersion;
+        var version = SelectedVersion?.Entry;
         if (version is null)
         {
             return;
@@ -388,6 +409,7 @@ public partial class MainViewModel : ViewModelBase
                 progress,
                 cancellationToken);
 
+            RefreshInstalledVersions();
             ProgressPercent = 100;
             StatusMessage =
                 $"版本 {version.Id} 已就绪：新增下载 {result.DownloadedFiles} 个文件，复用 {result.ReusedFiles} 个已校验文件，共 {result.TotalFiles} 个文件。";
@@ -461,6 +483,7 @@ public partial class MainViewModel : ViewModelBase
 
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
+            RefreshInstalledVersions();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -489,6 +512,7 @@ public partial class MainViewModel : ViewModelBase
             await _configStore.SaveAsync(config, cancellationToken);
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
+            RefreshInstalledVersions();
             StatusMessage = $"游戏目录已设置为 {config.GameDirectory}。";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -511,6 +535,7 @@ public partial class MainViewModel : ViewModelBase
             await _configStore.SaveAsync(config, cancellationToken);
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
+            RefreshInstalledVersions();
             StatusMessage = $"已恢复默认游戏目录 {config.GameDirectory}。";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -716,7 +741,7 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanMatchJavaRuntime))]
     private async Task MatchJavaRuntimeAsync(CancellationToken cancellationToken)
     {
-        var version = SelectedVersion;
+        var version = SelectedVersion?.Entry;
         if (version is null)
         {
             return;
@@ -763,7 +788,7 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanDownloadJavaRuntime), IncludeCancelCommand = true)]
     private async Task DownloadJavaRuntimeAsync(CancellationToken cancellationToken)
     {
-        var version = SelectedVersion;
+        var version = SelectedVersion?.Entry;
         if (version is null)
         {
             return;
@@ -941,7 +966,7 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanLaunchGame), IncludeCancelCommand = true)]
     private async Task LaunchGameAsync(CancellationToken cancellationToken)
     {
-        var version = SelectedVersion;
+        var version = SelectedVersion?.Entry;
         var account = CurrentAccount;
         var javaRuntime = SelectedJavaRuntime;
         if (version is null || account is null || javaRuntime is null)
@@ -1100,15 +1125,145 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    partial void OnSelectedVersionChanged(VersionEntry? value)
+    partial void OnVersionSearchTextChanged(string value)
     {
-        if (!IsLoading && value is not null)
+        ApplyVersionFilter(updateStatus: true);
+    }
+
+    partial void OnSelectedVersionTypeChanged(VersionTypeOption? value)
+    {
+        if (value is null)
         {
-            StatusMessage = $"已加载 {Versions.Count} 个正式版，当前选择 {value.Id}。";
-            RequiredJavaMajorVersion = 0;
-            JavaRuntimeRequirementText = "点击“检测并匹配 Java”解析所选版本所需的 Java 运行时。";
-            MatchedJavaRuntimeText = string.Empty;
-            SelectedJavaRuntime = null;
+            SelectedVersionType = VersionTypeOption.Release;
+            return;
         }
+
+        ApplyVersionFilter(updateStatus: true);
+    }
+
+    partial void OnSelectedVersionChanged(VersionListItem? value)
+    {
+        if (_isApplyingVersionFilter || IsLoading || value is null)
+        {
+            return;
+        }
+
+        ResetVersionDependentState();
+        StatusMessage = BuildLoadedStatusMessage();
+    }
+
+    private void ApplyVersionFilter(bool updateStatus = false, string? preferredId = null)
+    {
+        var previous = SelectedVersion;
+        var selection = SelectedVersionType?.Selection ?? VersionTypeSelection.Release;
+        var filtered = VersionListFilter.Filter(_allVersions, VersionSearchText, selection);
+
+        var existing = new Dictionary<string, VersionListItem>(StringComparer.Ordinal);
+        foreach (var item in Versions)
+        {
+            existing[item.Id] = item;
+        }
+
+        var target = new List<VersionListItem>(filtered.Count);
+        foreach (var entry in filtered)
+        {
+            var item = existing.TryGetValue(entry.Id, out var current) ? current : new VersionListItem(entry);
+            item.IsInstalled = _installedVersionIds.Contains(entry.Id);
+            target.Add(item);
+        }
+
+        var unchanged = target.Count == Versions.Count && target.SequenceEqual(Versions);
+        if (!unchanged)
+        {
+            _isApplyingVersionFilter = true;
+            try
+            {
+                Versions.Clear();
+                foreach (var item in target)
+                {
+                    Versions.Add(item);
+                }
+
+                var desiredId = previous?.Id ?? preferredId;
+                SelectedVersion = target.FirstOrDefault(item =>
+                        string.Equals(item.Id, desiredId, StringComparison.Ordinal))
+                    ?? target.FirstOrDefault();
+            }
+            finally
+            {
+                _isApplyingVersionFilter = false;
+            }
+        }
+
+        if (!string.Equals(previous?.Id, SelectedVersion?.Id, StringComparison.Ordinal))
+        {
+            ResetVersionDependentState();
+        }
+
+        IsVersionListEmpty = Versions.Count == 0;
+        VersionListEmptyText = _hasLoadedVersions
+            ? "没有符合搜索或筛选条件的版本。"
+            : "尚未加载版本清单，点击“获取版本清单”加载版本列表。";
+
+        if (updateStatus)
+        {
+            StatusMessage = SelectedVersion is not null
+                ? BuildLoadedStatusMessage()
+                : _hasLoadedVersions
+                    ? "已加载版本清单，但没有符合当前搜索或筛选条件的版本。"
+                    : StatusMessage;
+        }
+    }
+
+    private void RefreshInstalledVersions()
+    {
+        _installedVersionIds = ScanInstalledVersionIds();
+        ApplyVersionFilter();
+    }
+
+    private HashSet<string> ScanInstalledVersionIds()
+    {
+        var installed = new HashSet<string>(StringComparer.Ordinal);
+        if (_installedVersionScanner is null)
+        {
+            return installed;
+        }
+
+        try
+        {
+            return new HashSet<string>(
+                _installedVersionScanner.FindInstalledVersionIds(GameDirectory),
+                StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return installed;
+        }
+    }
+
+    private string BuildLoadedStatusMessage()
+    {
+        if (SelectedVersion is null)
+        {
+            return "已加载版本清单，但没有符合当前搜索或筛选条件的版本。";
+        }
+
+        var label = (SelectedVersionType?.Selection ?? VersionTypeSelection.Release) switch
+        {
+            VersionTypeSelection.Release => "正式版",
+            VersionTypeSelection.Snapshot => "快照",
+            VersionTypeSelection.OldBeta => "旧版 Beta",
+            VersionTypeSelection.OldAlpha => "旧版 Alpha",
+            _ => "版本",
+        };
+        return $"已加载 {Versions.Count} 个{label}，当前选择 {SelectedVersion.Id}。";
+    }
+
+    private void ResetVersionDependentState()
+    {
+        RequiredJavaMajorVersion = 0;
+        JavaRuntimeRequirementText = "点击“检测并匹配 Java”解析所选版本所需的 Java 运行时。";
+        MatchedJavaRuntimeText = string.Empty;
+        SelectedJavaRuntime = null;
     }
 }

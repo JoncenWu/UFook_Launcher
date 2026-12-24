@@ -26,6 +26,97 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public async Task LoadVersions_DefaultFilter_ShowsReleaseTypeLabelAndReleaseDate()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+
+        Assert.True(viewModel.IsVersionListEmpty);
+        Assert.Contains("尚未加载版本清单", viewModel.VersionListEmptyText, StringComparison.Ordinal);
+
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        Assert.All(viewModel.Versions, static item =>
+        {
+            Assert.Equal("正式版", item.TypeLabel);
+            Assert.Equal("2026-01-01", item.ReleaseDateText);
+            Assert.Equal("正式版 · 2026-01-01", item.SummaryText);
+        });
+        Assert.Equal(
+            ["正式版", "快照", "旧版 Beta", "旧版 Alpha", "全部"],
+            viewModel.VersionTypeOptions.Select(static option => option.Label));
+        Assert.Equal(VersionTypeSelection.Release, viewModel.SelectedVersionType?.Selection);
+        Assert.False(viewModel.IsVersionListEmpty);
+    }
+
+    [Fact]
+    public async Task LoadVersions_SwitchingTypeFilter_ShowsMatchingTypes()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        viewModel.SelectedVersionType = VersionTypeOption.Snapshot;
+
+        Assert.Equal(["25w02a"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("25w02a", viewModel.SelectedVersion?.Id);
+        Assert.Contains("1 个快照", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("当前选择 25w02a", viewModel.StatusMessage, StringComparison.Ordinal);
+
+        viewModel.SelectedVersionType = VersionTypeOption.All;
+
+        Assert.Equal(["1.21.4", "25w02a", "1.20.6"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("25w02a", viewModel.SelectedVersion?.Id);
+        Assert.Contains("3 个版本", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task VersionSearch_FiltersByIdIgnoringCase_AndKeepsVisibleSelection()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+        viewModel.SelectedVersionType = VersionTypeOption.All;
+
+        viewModel.VersionSearchText = "1.20";
+
+        Assert.Equal(["1.20.6"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("1.20.6", viewModel.SelectedVersion?.Id);
+
+        viewModel.VersionSearchText = "  25W  ";
+
+        Assert.Equal(["25w02a"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("25w02a", viewModel.SelectedVersion?.Id);
+
+        viewModel.VersionSearchText = string.Empty;
+
+        Assert.Equal(["1.21.4", "25w02a", "1.20.6"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("25w02a", viewModel.SelectedVersion?.Id);
+    }
+
+    [Fact]
+    public async Task VersionSearch_NoMatch_ShowsEmptyStateAndDisablesCommands()
+    {
+        var (viewModel, _, _, _) = CreateViewModel();
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        viewModel.VersionSearchText = "no-such-version";
+
+        Assert.Empty(viewModel.Versions);
+        Assert.Null(viewModel.SelectedVersion);
+        Assert.True(viewModel.IsVersionListEmpty);
+        Assert.Contains("没有符合搜索或筛选条件的版本", viewModel.VersionListEmptyText, StringComparison.Ordinal);
+        Assert.Contains("没有符合当前搜索或筛选条件的版本", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.InstallVersionCommand.CanExecute(null));
+        Assert.False(viewModel.MatchJavaRuntimeCommand.CanExecute(null));
+        Assert.False(viewModel.LaunchGameCommand.CanExecute(null));
+
+        viewModel.VersionSearchText = string.Empty;
+
+        Assert.Equal(["1.21.4", "1.20.6"], viewModel.Versions.Select(static item => item.Id));
+        Assert.Equal("1.21.4", viewModel.SelectedVersion?.Id);
+        Assert.False(viewModel.IsVersionListEmpty);
+        Assert.True(viewModel.InstallVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
     public async Task InstallCommand_IsDisabledUntilVersionSelected()
     {
         var (viewModel, _, _, _) = CreateViewModel();
@@ -57,6 +148,81 @@ public class MainViewModelTests
         Assert.Contains("已就绪", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Contains("新增下载 2 个文件", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Contains("复用 3 个已校验文件", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoadVersions_MarksInstalledVersionsFromScanner()
+    {
+        var scanner = new FakeInstalledVersionScanner
+        {
+            Handler = static _ => new HashSet<string>(StringComparer.Ordinal) { "1.20.6" },
+        };
+        var (viewModel, _, _, _) = CreateViewModel(installedVersionScanner: scanner);
+        viewModel.GameDirectory = "game-dir";
+
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        Assert.Equal(["game-dir"], scanner.GameDirectories);
+        Assert.False(viewModel.Versions.Single(static item => item.Id == "1.21.4").IsInstalled);
+        Assert.True(viewModel.Versions.Single(static item => item.Id == "1.20.6").IsInstalled);
+    }
+
+    [Fact]
+    public async Task VersionFilter_ResetsJavaStateOnlyWhenSelectionChanges()
+    {
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = static (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>(
+                [new JavaRuntimeInfo("/usr/bin/java", JavaVersion.Parse("21.0.3"), JavaRuntimeSource.System)]),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(javaRuntimeDetector: detector);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+
+        viewModel.SelectedVersionType = VersionTypeOption.All;
+
+        Assert.Equal("1.21.4", viewModel.SelectedVersion?.Id);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+
+        viewModel.VersionSearchText = "1.20";
+
+        Assert.Equal("1.20.6", viewModel.SelectedVersion?.Id);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.Equal(0, viewModel.RequiredJavaMajorVersion);
+        Assert.Contains("点击“检测并匹配 Java”", viewModel.JavaRuntimeRequirementText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InstallVersion_RefreshesInstalledMarkerWithoutResettingJavaState()
+    {
+        var installed = new HashSet<string>(StringComparer.Ordinal);
+        var scanner = new FakeInstalledVersionScanner { Handler = _ => installed };
+        var installer = new FakeInstaller((version, _, _, _) =>
+        {
+            installed.Add(version.Id);
+            return Task.FromResult(new VersionInstallResult(version.Id, 1, 1, 10));
+        });
+        var detector = new FakeJavaRuntimeDetector
+        {
+            Handler = static (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>(
+                [new JavaRuntimeInfo("/usr/bin/java", JavaVersion.Parse("21.0.3"), JavaRuntimeSource.System)]),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(
+            installer: installer,
+            javaRuntimeDetector: detector,
+            installedVersionScanner: scanner);
+        viewModel.GameDirectory = "game-dir";
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+        Assert.False(viewModel.SelectedVersion!.IsInstalled);
+
+        await viewModel.InstallVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.SelectedVersion!.IsInstalled);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+        Assert.Contains("已就绪", viewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -446,6 +612,29 @@ public class MainViewModelTests
         Assert.Equal($"当前生效：{target}", viewModel.GameDirectorySummary);
         Assert.Contains("游戏目录已设置为", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveGameDirectory_RefreshesInstalledMarkersForNewDirectory()
+    {
+        var newDirectory = CreateAbsolutePath("m7-saved-game");
+        var scanner = new FakeInstalledVersionScanner
+        {
+            Handler = directory => string.Equals(directory, newDirectory, StringComparison.Ordinal)
+                ? new HashSet<string>(StringComparer.Ordinal) { "1.20.6" }
+                : new HashSet<string>(StringComparer.Ordinal),
+        };
+        var (viewModel, _, _, _) = CreateViewModel(installedVersionScanner: scanner);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        viewModel.GameDirectoryInput = newDirectory;
+        await viewModel.SaveGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(newDirectory, viewModel.GameDirectory);
+        Assert.Contains(newDirectory, scanner.GameDirectories);
+        Assert.False(viewModel.Versions.Single(static item => item.Id == "1.21.4").IsInstalled);
+        Assert.True(viewModel.Versions.Single(static item => item.Id == "1.20.6").IsInstalled);
+        Assert.Contains("游戏目录已设置为", viewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1349,7 +1538,8 @@ public class MainViewModelTests
         FakeJavaRuntimeDetector? javaRuntimeDetector = null,
         FakeJavaRuntimeInstaller? javaRuntimeInstaller = null,
         FakeGameLauncher? gameLauncher = null,
-        PlatformInfo? platform = null)
+        PlatformInfo? platform = null,
+        FakeInstalledVersionScanner? installedVersionScanner = null)
     {
         var manifest = new VersionManifest(
             new VersionManifestLatest("1.21.4", "25w02a"),
@@ -1371,7 +1561,8 @@ public class MainViewModelTests
             fakeAccountStore,
             fakeConfigStore,
             microsoftAuthFlow,
-            platform);
+            platform,
+            installedVersionScanner);
         return (viewModel, fakeInstaller, fakeAccountStore, fakeConfigStore);
     }
 
@@ -1391,6 +1582,20 @@ public class MainViewModelTests
             timestamp,
             timestamp,
             new string('a', 40));
+    }
+
+    private sealed class FakeInstalledVersionScanner : IInstalledVersionScanner
+    {
+        public Func<string, IReadOnlySet<string>> Handler { get; set; } =
+            static _ => new HashSet<string>(StringComparer.Ordinal);
+
+        public List<string> GameDirectories { get; } = [];
+
+        public IReadOnlySet<string> FindInstalledVersionIds(string gameDirectory)
+        {
+            GameDirectories.Add(gameDirectory);
+            return Handler(gameDirectory);
+        }
     }
 
     private sealed class FakeManifestSource(VersionManifest manifest) : IVersionManifestSource
