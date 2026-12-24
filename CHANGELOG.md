@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+### 新增
+
+#### 版本列表体验
+
+- 核心层 `VersionTypeSelection`、`VersionListFilter`（按版本号关键词与类型筛选清单条目并保持原始顺序，关键词不区分大小写，推导类型中文标签）与 `IInstalledVersionScanner` 抽象
+- 应用层 `InstalledVersionScanner`：扫描 `<游戏目录>/versions/{id}` 下同时存在 `{id}.json` 与 `{id}.jar` 的版本号，不可读目录与非法名称安全跳过
+- 主窗口版本列表：默认仅显示正式版并选中最新正式版，支持正式版 / 快照 / 旧版 Beta / 旧版 Alpha / 全部类型切换与版本号即时搜索；列表项显示类型标签、UTC 发布日期（`yyyy-MM-dd`）与“已安装”标记；加载清单、安装完成与切换 / 保存 / 恢复游戏目录后刷新标记；筛选保持可见选中项与 Java 匹配状态，无结果时显示空提示并禁用依赖版本的操作
+- 视图模型新增 `VersionListItem`、`VersionTypeOption`、`VersionSearchText`、`SelectedVersionType`、`VersionTypeOptions`、`IsVersionListEmpty`、`VersionListEmptyText`；`Versions` 与 `SelectedVersion` 改为 `VersionListItem`，构造注入可选 `IInstalledVersionScanner`（`null` 时不标记已安装）
+
+### 测试
+
+- 新增 `VersionListFilterTests`、`InstalledVersionScannerTests` 并扩展 `MainViewModelTests`；测试总数 564 项（v0.1.0 为 525 项）
+
 ## [0.1.0] - 2026-12-24
 
 首个正式版本。

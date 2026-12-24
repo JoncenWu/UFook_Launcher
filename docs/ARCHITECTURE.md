@@ -42,10 +42,12 @@
   （当前账户、离线用户名输入与登录、微软登录 / 取消及设备码提示、退出账户）、游戏目录设置
   （绝对路径输入、浏览 / 保存目录 / 恢复默认按钮及当前生效目录文本）、Java 运行时区域
   （检测并匹配 / 下载 / 取消按钮、进度条与进度文本、需求说明、匹配结论与检测列表）与“游戏日志”只读区域
-  （自动换行、垂直滚动），右侧提供版本清单加载与选择、下载并校验按钮、进度条、取消按钮、状态 / 错误提示，
+  （自动换行、垂直滚动），右侧提供版本清单加载、类型筛选与版本号搜索、版本选择与已安装标记、下载并校验按钮、进度条、取消按钮、状态 / 错误提示，
   以及底部的启动提示、“启动游戏”与运行中可见的“停止游戏”按钮；窗口打开时触发已保存配置与账户恢复。
   “浏览…”按钮事件由代码隐藏调用 Avalonia `StorageProvider` 的目录选择器并把路径交给视图模型。
-- 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）。
+- 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）；
+  `VersionListItem` 封装清单条目并暴露类型标签、UTC 发布日期与可观察的“已安装”标记，`VersionTypeOption`
+  提供类型筛选下拉选项，`MainViewModel` 负责搜索 / 筛选、与扫描结果同步已安装标记并维持选中项与 Java 匹配状态。
 - 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
   `Services/VersionInstallService` 实现版本文件安装：复用已校验文件、并发下载并流式计算 SHA-1、
   临时文件校验通过后原子替换，支持进度回报与取消；同时先校验并解析资源索引（`AssetIndexParser`），
@@ -66,7 +68,9 @@
   `Services/NativeLibraryExtractor` 清空并重建 `versions/{id}/natives` 后按排除前缀安全解压旧版原生库归档
   （拒绝绝对路径、盘符与 `..` 穿越条目）；`Services/GameLaunchService` 实现 `IGameLauncher`：校验 Java、
   类路径、资源索引、日志配置与原生库归档存在，提取原生库，以 `ArgumentList` 无窗口启动 Java 进程并重定向
-  stdout / stderr，按行串行转发日志，等待退出返回退出码，取消时终止整个进程树。
+  stdout / stderr，按行串行转发日志，等待退出返回退出码，取消时终止整个进程树；
+  `Services/InstalledVersionScanner` 扫描 `<游戏目录>/versions/{id}` 下同时存在 `{id}.json` 与 `{id}.jar`
+  的版本号（不可读目录与非法名称安全跳过），供界面标记“已安装”。
 - `ViewLocator`：按命名约定将 `XxxViewModel` 映射到 `XxxView`（供后续页面导航使用）。
 
 ### `src/UFookLauncher.Core`（核心库）
@@ -85,6 +89,7 @@
 | `UFookLauncher.Core.Minecraft` | `VersionMetadataParser` | 版本详情 JSON 解析（源生成、字段与路径校验，兼容旧版 `disallow`，解析 `arguments` / `minecraftArguments` / `logging`） |
 | `UFookLauncher.Core.Minecraft` | `PlatformInfo`、`RuleEvaluator` | 运行平台信息与库规则求值（操作系统、架构、版本正则、feature） |
 | `UFookLauncher.Core.Minecraft` | `VersionPaths` | 版本相关相对路径推导与路径段 / 相对路径安全校验（含资源对象 `assets/objects/{前两位}/{hash}` 与 SHA-1 哈希校验） |
+| `UFookLauncher.Core.Minecraft` | `VersionTypeSelection`、`VersionListFilter`、`IInstalledVersionScanner` | 版本列表类型筛选范围、按版本号关键词与类型筛选条目并推导类型中文标签的纯函数、已安装版本号扫描抽象 |
 | `UFookLauncher.Core.Minecraft` | `AssetObject`、`AssetIndex`、`AssetIndexParser` | 资源索引模型（资源名 → 哈希 / 大小、`virtual`、`map_to_resources`）与严格解析（源生成、资源名安全路径校验、哈希归一化小写） |
 | `UFookLauncher.Core.Minecraft` | `AssetDownloadPlanBuilder`、`LegacyAssetCopy`、`AssetLayoutPlanner` | 按哈希去重的资源对象下载项（`assets/objects/...` 与官方资源地址）及旧版虚拟资源 / `resources` 目录副本计划 |
 | `UFookLauncher.Core.Minecraft` | `DownloadKind`、`DownloadItem`、`DownloadPlan`、`DownloadPlanBuilder` | 下载计划模型与按平台生成下载计划的纯函数（含客户端、库、资源索引、日志配置与旧版原生库） |
@@ -148,6 +153,7 @@
 | 游戏进程与日志 | `ProcessStartInfo.ArgumentList` 逐参传参、无窗口重定向 stdout / stderr 并按行串行转发；取消时 `Kill(entireProcessTree: true)` | 正确处理含空格 / 特殊字符的参数；异步读取防止管道阻塞；取消不残留子进程 |
 | 启动前账户会话 | 离线直接启动；Microsoft 账户在访问令牌缺失或 5 分钟内过期时先刷新并保存会话，失败则中止启动 | 避免带过期令牌启动被服务器拒绝；保存失败不继续以免刷新令牌丢失 |
 | 日志显示上限 | 视图模型保留最近 500 行并拼接为 `GameLogText` | 控制长日志的内存与界面渲染开销，同时保留最新诊断信息 |
+| 版本列表筛选与已安装标记 | 核心层 `VersionListFilter` 纯函数按关键词与类型筛选；界面保留全部清单条目、默认仅显示正式版；`InstalledVersionScanner` 以 `{id}.json` + `{id}.jar` 同时存在判定已安装 | 覆盖正式版 / 快照 / 远古版且默认行为与既有版本一致；筛选复用仍可见的列表项实例以保持选中状态与 Java 匹配；已安装判断只读元数据、开销低且不误报半成品 |
 | 资源对象下载 | 解析资源索引后按哈希去重，与版本文件共用同一并发下载与 SHA-1 校验流程；URL 由哈希推导为 `resources.download.minecraft.net/{前两位}/{hash}` | 旧版索引常出现多个名称共享同一对象（如 1.8 索引 734 个名称对应 722 个对象），去重避免重复下载；不信任索引中的额外地址字段 |
 | 旧版资源映射 | 下载完成后按索引标志复制对象到 `assets/virtual/{id}/{资源名}`（`virtual`）或 `resources/{资源名}`（`map_to_resources`）；目标 SHA-1 一致则跳过，否则 `.part` 原子替换 | 兼容旧版客户端读取虚拟资源 / 资源目录的方式；重复安装无需重新复制，副本损坏时可自动修复 |
 | 发布形态 | 自包含单文件 + 内置原生库（首次运行解压）+ 单文件压缩 + Release 剔除 PDB | 用户无需安装 .NET 或处理散落依赖；三个 RID 各产出一个约 50 MB 的可执行文件，归档约 43–45 MB |
@@ -194,6 +200,7 @@
 - [x] Java 运行时检测与下载
 - [x] 启动 Minecraft 并显示游戏日志
 - [x] 资源对象下载与旧版资源映射
+- [x] 版本列表搜索、类型筛选与已安装标记
 - [x] 首次正式版本发布（v0.1.0）
   - [x] 打包配置、发布工作流、发布说明与发布指南
   - [x] 打 `v0.1.0` 标签触发 Release 工作流并核对产物
