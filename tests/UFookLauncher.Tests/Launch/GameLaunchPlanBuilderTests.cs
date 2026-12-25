@@ -272,6 +272,110 @@ public class GameLaunchPlanBuilderTests
     }
 
     [Fact]
+    public void Build_WithLaunchSettings_AppendsMemoryAndCustomArgumentsAfterVersionArguments()
+    {
+        var root = TestRoot("launch-settings");
+        var metadata = CreateMetadata(
+            [],
+            new VersionArguments(
+                [new VersionArgument([], ["-Xmx1G", "-cp", "${classpath}"])],
+                [
+                    new VersionArgument([], ["--username", "${auth_player_name}"]),
+                    new VersionArgument([], ["--gameDir", "${game_directory}"]),
+                ]));
+        var settings = new GameLaunchSettings(
+            512,
+            4096,
+            "-XX:+UseG1GC -Dcustom.dir=\"${game_directory}\"",
+            "--width 1280 --title \"Hello World\"");
+
+        var plan = GameLaunchPlanBuilder.Build(metadata, OfflineAccount, JavaRuntime, root, WindowsX64, settings);
+
+        var normalizedRoot = NormalizeRoot(root);
+        var nativesDirectory = Path.Combine(normalizedRoot, "versions", "1.21.4", "natives");
+        var clientJar = Path.Combine(normalizedRoot, "versions", "1.21.4", "1.21.4.jar");
+        Assert.Equal(
+            [
+                "-Xmx1G",
+                "-cp",
+                clientJar,
+                "-Djava.library.path=" + nativesDirectory,
+                "-Xms512M",
+                "-Xmx4096M",
+                "-XX:+UseG1GC",
+                "-Dcustom.dir=" + normalizedRoot,
+                "net.minecraft.client.main.Main",
+                "--username",
+                "Steve",
+                "--gameDir",
+                normalizedRoot,
+                "--width",
+                "1280",
+                "--title",
+                "Hello World",
+            ],
+            plan.Arguments);
+    }
+
+    [Fact]
+    public void Build_WithDefaultLaunchSettings_AddsNoMemoryOrCustomArguments()
+    {
+        var root = TestRoot("default-settings");
+        var metadata = CreateMetadata([], minecraftArguments: "--username ${auth_player_name}");
+
+        var withoutSettings = GameLaunchPlanBuilder.Build(metadata, OfflineAccount, JavaRuntime, root, WindowsX64);
+        var withDefaultSettings = GameLaunchPlanBuilder.Build(
+            metadata,
+            OfflineAccount,
+            JavaRuntime,
+            root,
+            WindowsX64,
+            GameLaunchSettings.Default);
+
+        Assert.Equal(withoutSettings.Arguments, withDefaultSettings.Arguments);
+        Assert.DoesNotContain(
+            withDefaultSettings.Arguments,
+            static argument => argument.StartsWith("-Xms", StringComparison.Ordinal)
+                || argument.StartsWith("-Xmx", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Build_WithOnlyMaximumMemoryAndGameArguments_AddsOnlyConfiguredOptions()
+    {
+        var root = TestRoot("partial-settings");
+        var metadata = CreateMetadata([], minecraftArguments: "--username ${auth_player_name}");
+        var settings = new GameLaunchSettings(
+            maximumMemoryMegabytes: 2048,
+            extraGameArguments: "--demo --width 1280");
+
+        var plan = GameLaunchPlanBuilder.Build(metadata, OfflineAccount, JavaRuntime, root, WindowsX64, settings);
+
+        Assert.Contains("-Xmx2048M", plan.Arguments);
+        Assert.DoesNotContain(
+            plan.Arguments,
+            static argument => argument.StartsWith("-Xms", StringComparison.Ordinal));
+        Assert.Equal(["--demo", "--width", "1280"], plan.Arguments.TakeLast(3));
+    }
+
+    [Fact]
+    public void Build_LaunchSettingsWithUnknownPlaceholder_ThrowsFormatException()
+    {
+        var metadata = CreateMetadata([], minecraftArguments: "--username ${auth_player_name}");
+        var settings = new GameLaunchSettings(extraJvmArguments: "-Dfoo=${missing_setting_placeholder}");
+
+        var exception = Assert.Throws<FormatException>(
+            () => GameLaunchPlanBuilder.Build(
+                metadata,
+                OfflineAccount,
+                JavaRuntime,
+                TestRoot("settings-placeholder"),
+                WindowsX64,
+                settings));
+
+        Assert.Contains("missing_setting_placeholder", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Build_UnknownPlaceholder_ThrowsFormatException()
     {
         var metadata = CreateMetadata(

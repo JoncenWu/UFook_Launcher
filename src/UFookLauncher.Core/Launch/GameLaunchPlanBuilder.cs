@@ -14,6 +14,10 @@ public static partial class GameLaunchPlanBuilder
     /// <param name="javaRuntime">选定的 Java 运行时。</param>
     /// <param name="gameDirectory">游戏目录绝对路径。</param>
     /// <param name="platform">目标平台信息（用于规则求值与类路径分隔符）。</param>
+    /// <param name="launchSettings">
+    /// 可选的用户启动设置：内存参数（`-Xms` / `-Xmx`）与追加在版本 JVM / 游戏参数之后的自定义参数
+    /// （支持与版本参数相同的占位符）；为 <see langword="null"/> 时不添加。
+    /// </param>
     /// <returns>启动计划。</returns>
     /// <exception cref="ArgumentException">游戏目录为空时抛出。</exception>
     /// <exception cref="FormatException">
@@ -25,7 +29,8 @@ public static partial class GameLaunchPlanBuilder
         AccountSession account,
         JavaRuntimeInfo javaRuntime,
         string gameDirectory,
-        PlatformInfo platform)
+        PlatformInfo platform,
+        GameLaunchSettings? launchSettings = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         ArgumentNullException.ThrowIfNull(account);
@@ -152,6 +157,24 @@ public static partial class GameLaunchPlanBuilder
             jvmArguments.Add(classpath);
         }
 
+        if (launchSettings is not null)
+        {
+            if (launchSettings.MinimumMemoryMegabytes is { } minimumMemory)
+            {
+                jvmArguments.Add($"-Xms{minimumMemory}M");
+            }
+
+            if (launchSettings.MaximumMemoryMegabytes is { } maximumMemory)
+            {
+                jvmArguments.Add($"-Xmx{maximumMemory}M");
+            }
+
+            foreach (var argument in ArgumentLineSplitter.Split(launchSettings.ExtraJvmArguments))
+            {
+                jvmArguments.Add(Substitute(argument, placeholders));
+            }
+        }
+
         var gameArguments = new List<string>();
         if (metadata.Arguments is { Game.Count: > 0 })
         {
@@ -169,6 +192,14 @@ public static partial class GameLaunchPlanBuilder
         else
         {
             throw new FormatException("版本详情缺少启动参数（arguments.game 或 minecraftArguments）。");
+        }
+
+        if (launchSettings is not null)
+        {
+            foreach (var argument in ArgumentLineSplitter.Split(launchSettings.ExtraGameArguments))
+            {
+                gameArguments.Add(Substitute(argument, placeholders));
+            }
         }
 
         var arguments = new List<string>(jvmArguments.Count + 1 + gameArguments.Count);
