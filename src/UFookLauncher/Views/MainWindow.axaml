@@ -100,6 +100,38 @@
                     </StackPanel>
 
                     <StackPanel Spacing="6">
+                        <TextBlock Text="启动设置" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="最小内存 (MB)" FontSize="12" Opacity="0.7" />
+                                <TextBox Text="{Binding MinimumMemoryText, Mode=TwoWay}"
+                                         PlaceholderText="留空为默认"
+                                         IsEnabled="{Binding IsLaunchSettingsEditingEnabled}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="最大内存 (MB)" FontSize="12" Opacity="0.7" />
+                                <TextBox Text="{Binding MaximumMemoryText, Mode=TwoWay}"
+                                         PlaceholderText="留空为默认"
+                                         IsEnabled="{Binding IsLaunchSettingsEditingEnabled}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="自定义 JVM 参数" FontSize="12" Opacity="0.7" />
+                        <TextBox Text="{Binding ExtraJvmArgumentsText, Mode=TwoWay}"
+                                 PlaceholderText="例如 -XX:+UseG1GC"
+                                 IsEnabled="{Binding IsLaunchSettingsEditingEnabled}" />
+                        <TextBlock Text="自定义游戏参数" FontSize="12" Opacity="0.7" />
+                        <TextBox Text="{Binding ExtraGameArgumentsText, Mode=TwoWay}"
+                                 PlaceholderText="例如 --width 1280 --height 720"
+                                 IsEnabled="{Binding IsLaunchSettingsEditingEnabled}" />
+                        <Button Content="保存启动设置"
+                                Command="{Binding SaveLaunchSettingsCommand}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" />
+                        <TextBlock Text="{Binding LaunchSettingsSummary}" FontSize="12" Opacity="0.6"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
                         <TextBlock Text="Java 运行时" FontSize="14" FontWeight="SemiBold" Opacity="0.75" />
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                             <Button Content="检测并匹配 Java"

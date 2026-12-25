@@ -706,6 +706,275 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public async Task LoadConfig_RestoresLaunchSettingsInputsAndSummary()
+    {
+        var saved = CreateAbsolutePath("ufook-settings-game");
+        var settings = new GameLaunchSettings(512, 4096, "-XX:+UseG1GC", "--width 1280");
+        var configStore = new FakeConfigStore { Config = new LauncherConfig(saved, settings) };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+
+        Assert.Contains("内存使用 JVM 默认值", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Contains("未设置自定义 JVM 参数", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Contains("未设置自定义游戏参数", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+
+        await viewModel.LoadConfigCommand.ExecuteAsync(null);
+
+        Assert.Equal(saved, viewModel.GameDirectory);
+        Assert.Equal("512", viewModel.MinimumMemoryText);
+        Assert.Equal("4096", viewModel.MaximumMemoryText);
+        Assert.Equal("-XX:+UseG1GC", viewModel.ExtraJvmArgumentsText);
+        Assert.Equal("--width 1280", viewModel.ExtraGameArgumentsText);
+        Assert.Contains("当前生效：最小内存 512 MB，最大内存 4096 MB", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Contains("自定义 JVM 参数：-XX:+UseG1GC", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Contains("自定义游戏参数：--width 1280", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveLaunchSettings_ValidInput_NormalizesPersistsAndUpdatesSummary()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        var gameDirectory = viewModel.GameDirectory;
+        viewModel.MinimumMemoryText = " 512 ";
+        viewModel.MaximumMemoryText = "4096";
+        viewModel.ExtraJvmArgumentsText = "  -XX:+UseG1GC  ";
+        viewModel.ExtraGameArgumentsText = " --width 1280 ";
+
+        Assert.Contains("内存使用 JVM 默认值", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.Equal(gameDirectory, configStore.Config.GameDirectory);
+        Assert.Equal(512, configStore.Config.LaunchSettings.MinimumMemoryMegabytes);
+        Assert.Equal(4096, configStore.Config.LaunchSettings.MaximumMemoryMegabytes);
+        Assert.Equal("-XX:+UseG1GC", configStore.Config.LaunchSettings.ExtraJvmArguments);
+        Assert.Equal("--width 1280", configStore.Config.LaunchSettings.ExtraGameArguments);
+        Assert.Equal("512", viewModel.MinimumMemoryText);
+        Assert.Equal("4096", viewModel.MaximumMemoryText);
+        Assert.Equal("-XX:+UseG1GC", viewModel.ExtraJvmArgumentsText);
+        Assert.Equal("--width 1280", viewModel.ExtraGameArgumentsText);
+        Assert.Contains("启动设置已保存", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("最小内存 512 MB", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("最大内存 4096 MB", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("最小内存 512 MB，最大内存 4096 MB", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Contains("自定义 JVM 参数：-XX:+UseG1GC", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveLaunchSettings_ClearedInputs_PersistsDefaultSettings()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        viewModel.MinimumMemoryText = "512";
+        viewModel.MaximumMemoryText = "2048";
+        viewModel.ExtraJvmArgumentsText = "-XX:+UseG1GC";
+        viewModel.ExtraGameArgumentsText = "--demo";
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        viewModel.MinimumMemoryText = string.Empty;
+        viewModel.MaximumMemoryText = "  ";
+        viewModel.ExtraJvmArgumentsText = string.Empty;
+        viewModel.ExtraGameArgumentsText = "   ";
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.True(configStore.Config.LaunchSettings.IsDefault);
+        Assert.Equal(string.Empty, viewModel.MinimumMemoryText);
+        Assert.Equal(string.Empty, viewModel.MaximumMemoryText);
+        Assert.Equal(string.Empty, viewModel.ExtraJvmArgumentsText);
+        Assert.Equal(string.Empty, viewModel.ExtraGameArgumentsText);
+        Assert.Contains("内存使用 JVM 默认值", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("abc", "4096", "最小内存必须为 64–1048576 之间的整数（MB）")]
+    [InlineData("512", "0", "最大内存必须为 64–1048576 之间的整数（MB）")]
+    [InlineData("4096", "512", "最小内存不能大于最大内存")]
+    public async Task SaveLaunchSettings_InvalidMemory_DoesNotSaveAndSetsError(string minimum, string maximum, string expectedError)
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        viewModel.MinimumMemoryText = minimum;
+        viewModel.MaximumMemoryText = maximum;
+
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Null(configStore.Config);
+        Assert.Contains(expectedError, viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("启动设置未保存", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("内存使用 JVM 默认值", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveLaunchSettings_UnterminatedQuote_DoesNotSaveAndSetsError()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        viewModel.ExtraJvmArgumentsText = "-Ddir=\"C:\\Program Files";
+
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Contains("自定义 JVM 参数中的引号未闭合", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("启动设置未保存", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("-Ddir=\"C:\\Program Files", viewModel.ExtraJvmArgumentsText);
+    }
+
+    [Fact]
+    public async Task SaveLaunchSettings_StoreFailure_KeepsSavedSettingsAndKeepsInputs()
+    {
+        var configStore = new FakeConfigStore { SaveException = new IOException("disk full") };
+        var (viewModel, _, _, _) = CreateViewModel(configStore: configStore);
+        viewModel.MinimumMemoryText = "512";
+        viewModel.MaximumMemoryText = "2048";
+
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, configStore.SaveCount);
+        Assert.Equal("512", viewModel.MinimumMemoryText);
+        Assert.Equal("2048", viewModel.MaximumMemoryText);
+        Assert.Contains("保存启动器配置失败", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("disk full", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("内存使用 JVM 默认值", viewModel.LaunchSettingsSummary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveGameDirectory_PreservesSavedLaunchSettings()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        viewModel.MinimumMemoryText = "512";
+        viewModel.MaximumMemoryText = "2048";
+        viewModel.ExtraJvmArgumentsText = "-XX:+UseG1GC";
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+        var target = CreateAbsolutePath("m8-saved-game");
+
+        viewModel.GameDirectoryInput = target;
+        await viewModel.SaveGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.Equal(target, configStore.Config.GameDirectory);
+        Assert.Equal(512, configStore.Config.LaunchSettings.MinimumMemoryMegabytes);
+        Assert.Equal(2048, configStore.Config.LaunchSettings.MaximumMemoryMegabytes);
+        Assert.Equal("-XX:+UseG1GC", configStore.Config.LaunchSettings.ExtraJvmArguments);
+        Assert.Equal("512", viewModel.MinimumMemoryText);
+    }
+
+    [Fact]
+    public async Task ResetGameDirectory_PreservesSavedLaunchSettings()
+    {
+        var (viewModel, _, _, configStore) = CreateViewModel();
+        viewModel.MinimumMemoryText = "256";
+        viewModel.MaximumMemoryText = "1024";
+        viewModel.ExtraGameArgumentsText = "--demo";
+        await viewModel.SaveLaunchSettingsCommand.ExecuteAsync(null);
+        viewModel.GameDirectoryInput = CreateAbsolutePath("m8-custom-game");
+
+        await viewModel.ResetGameDirectoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, configStore.SaveCount);
+        Assert.NotNull(configStore.Config);
+        Assert.Equal(viewModel.DefaultGameDirectory, configStore.Config.GameDirectory);
+        Assert.Equal(256, configStore.Config.LaunchSettings.MinimumMemoryMegabytes);
+        Assert.Equal(1024, configStore.Config.LaunchSettings.MaximumMemoryMegabytes);
+        Assert.Equal("--demo", configStore.Config.LaunchSettings.ExtraGameArguments);
+    }
+
+    [Fact]
+    public async Task LaunchSettingsCommands_DisabledWhileDownloading()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installer = new FakeInstaller(async (_, _, _, cancellationToken) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new VersionInstallResult("unused", 0, 0, 0);
+        });
+        var (viewModel, _, _, _) = CreateViewModel(installer);
+        await viewModel.LoadVersionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.True(viewModel.IsLaunchSettingsEditingEnabled);
+
+        var installTask = viewModel.InstallVersionCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.False(viewModel.IsLaunchSettingsEditingEnabled);
+
+        viewModel.InstallVersionCancelCommand.Execute(null);
+        await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.True(viewModel.IsLaunchSettingsEditingEnabled);
+    }
+
+    [Fact]
+    public async Task LaunchSettingsCommands_DisabledWhileGameRunning()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launcher = new FakeGameLauncher(async (_, _, cancellationToken) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new GameLaunchResult(0);
+        });
+        var (viewModel, _, _, _) = await CreateLaunchReadyViewModelAsync(launcher);
+
+        Assert.True(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.True(viewModel.IsLaunchSettingsEditingEnabled);
+
+        var launchTask = viewModel.LaunchGameCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.IsGameRunning);
+        Assert.False(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.False(viewModel.IsLaunchSettingsEditingEnabled);
+
+        viewModel.LaunchGameCancelCommand.Execute(null);
+        await launchTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.IsGameRunning);
+        Assert.True(viewModel.SaveLaunchSettingsCommand.CanExecute(null));
+        Assert.True(viewModel.IsLaunchSettingsEditingEnabled);
+    }
+
+    [Fact]
+    public async Task LaunchGame_UsesSavedLaunchSettingsInPlan()
+    {
+        var savedDirectory = CreateAbsolutePath("m8-launch-settings-game");
+        var settings = new GameLaunchSettings(
+            512,
+            2048,
+            "-XX:+UseG1GC -Ddir=\"${game_directory}\"",
+            "--width 1280 --title \"Hello World\"");
+        var configStore = new FakeConfigStore { Config = new LauncherConfig(savedDirectory, settings) };
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            configStore: configStore);
+
+        viewModel.MaximumMemoryText = "9999";
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, fakeLauncher.CallCount);
+        Assert.NotNull(fakeLauncher.LastPlan);
+        var arguments = fakeLauncher.LastPlan!.Arguments;
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(viewModel.GameDirectory));
+        Assert.Contains("-Xms512M", arguments);
+        Assert.Contains("-Xmx2048M", arguments);
+        Assert.DoesNotContain("-Xmx9999M", arguments);
+        Assert.Contains("-XX:+UseG1GC", arguments);
+        Assert.Contains("-Ddir=" + root, arguments);
+        Assert.Equal(["--width", "1280", "--title", "Hello World"], arguments.TakeLast(4));
+        Assert.Equal("游戏 1.21.4 已退出（退出码 0）。", viewModel.StatusMessage);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
     public async Task GameDirectoryCommands_DisabledWhileDownloading()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1464,7 +1733,8 @@ public class MainViewModelTests
     private static async Task<(MainViewModel ViewModel, FakeVersionMetadataSource MetadataSource, FakeGameLauncher GameLauncher, FakeAccountStore AccountStore)> CreateLaunchReadyViewModelAsync(
         FakeGameLauncher? gameLauncher = null,
         FakeAccountStore? accountStore = null,
-        MicrosoftAuthFlow? microsoftAuthFlow = null)
+        MicrosoftAuthFlow? microsoftAuthFlow = null,
+        FakeConfigStore? configStore = null)
     {
         var metadataSource = new FakeVersionMetadataSource
         {
@@ -1488,7 +1758,13 @@ public class MainViewModelTests
             microsoftAuthFlow: microsoftAuthFlow,
             metadataSource: metadataSource,
             javaRuntimeDetector: detector,
-            gameLauncher: launcher);
+            gameLauncher: launcher,
+            configStore: configStore);
+        if (configStore is not null)
+        {
+            await viewModel.LoadConfigCommand.ExecuteAsync(null);
+        }
+
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
         await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);

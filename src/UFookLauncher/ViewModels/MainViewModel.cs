@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UFookLauncher.Core;
@@ -15,7 +16,7 @@ namespace UFookLauncher.ViewModels;
 
 /// <summary>
 /// 主窗口视图模型：展示环境信息，获取、搜索与筛选 Minecraft 版本清单并标记已安装版本，
-/// 下载校验所选版本文件，管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录），
+/// 下载校验所选版本文件，管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录与启动设置），
 /// 按版本要求检测、匹配或下载 Java 运行时，并组装启动参数、运行游戏进程与转发游戏日志。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
@@ -40,6 +41,7 @@ public partial class MainViewModel : ViewModelBase
     private HashSet<string> _installedVersionIds = new(StringComparer.Ordinal);
     private bool _hasLoadedVersions;
     private bool _isApplyingVersionFilter;
+    private GameLaunchSettings _savedLaunchSettings = GameLaunchSettings.Default;
 
     /// <summary>游戏日志保留的最大行数。</summary>
     public const int MaxGameLogLines = 500;
@@ -129,6 +131,22 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial string GameDirectoryInput { get; set; } = string.Empty;
 
+    /// <summary>最小堆内存输入缓冲（MB）；留空表示不指定 `-Xms`。</summary>
+    [ObservableProperty]
+    public partial string MinimumMemoryText { get; set; } = string.Empty;
+
+    /// <summary>最大堆内存输入缓冲（MB）；留空表示不指定 `-Xmx`。</summary>
+    [ObservableProperty]
+    public partial string MaximumMemoryText { get; set; } = string.Empty;
+
+    /// <summary>自定义 JVM 参数输入缓冲（追加在版本 JVM 参数之后）。</summary>
+    [ObservableProperty]
+    public partial string ExtraJvmArgumentsText { get; set; } = string.Empty;
+
+    /// <summary>自定义游戏参数输入缓冲（追加在版本游戏参数之后）。</summary>
+    [ObservableProperty]
+    public partial string ExtraGameArgumentsText { get; set; } = string.Empty;
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
@@ -165,9 +183,11 @@ public partial class MainViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveGameDirectoryCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveLaunchSettingsCommand))]
     [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     [NotifyPropertyChangedFor(nameof(IsGameDirectoryEditingEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsLaunchSettingsEditingEnabled))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsDownloading { get; set; }
 
@@ -252,10 +272,12 @@ public partial class MainViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveGameDirectoryCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetGameDirectoryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveLaunchSettingsCommand))]
     [NotifyCanExecuteChangedFor(nameof(MatchJavaRuntimeCommand))]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaRuntimeCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchHintText))]
     [NotifyPropertyChangedFor(nameof(IsGameDirectoryEditingEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsLaunchSettingsEditingEnabled))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsGameRunning { get; set; }
 
@@ -270,6 +292,9 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>是否允许编辑游戏目录（下载或游戏运行期间禁用）。</summary>
     public bool IsGameDirectoryEditingEnabled => !IsDownloading && !IsGameRunning;
+
+    /// <summary>是否允许编辑启动设置（下载或游戏运行期间禁用）。</summary>
+    public bool IsLaunchSettingsEditingEnabled => !IsDownloading && !IsGameRunning;
 
     /// <summary>是否允许切换版本列表（下载或游戏运行期间禁用）。</summary>
     public bool IsVersionSelectionEnabled => !IsDownloading && !IsGameRunning;
@@ -318,6 +343,9 @@ public partial class MainViewModel : ViewModelBase
 
     /// <summary>当前生效游戏目录的展示文本。</summary>
     public string GameDirectorySummary => $"当前生效：{GameDirectory}";
+
+    /// <summary>当前生效启动设置的展示文本。</summary>
+    public string LaunchSettingsSummary => $"当前生效：{BuildLaunchSettingsSummary(_savedLaunchSettings)}。";
 
     /// <summary>当前是否已登录账户。</summary>
     public bool HasAccount => CurrentAccount is not null;
@@ -483,6 +511,7 @@ public partial class MainViewModel : ViewModelBase
 
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
+            ApplyLaunchSettings(config.LaunchSettings);
             RefreshInstalledVersions();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -508,7 +537,7 @@ public partial class MainViewModel : ViewModelBase
         ErrorMessage = null;
         try
         {
-            var config = new LauncherConfig(normalized);
+            var config = new LauncherConfig(normalized, _savedLaunchSettings);
             await _configStore.SaveAsync(config, cancellationToken);
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
@@ -531,7 +560,7 @@ public partial class MainViewModel : ViewModelBase
         ErrorMessage = null;
         try
         {
-            var config = new LauncherConfig(_defaultGameDirectory);
+            var config = new LauncherConfig(_defaultGameDirectory, _savedLaunchSettings);
             await _configStore.SaveAsync(config, cancellationToken);
             GameDirectory = config.GameDirectory;
             GameDirectoryInput = config.GameDirectory;
@@ -547,6 +576,43 @@ public partial class MainViewModel : ViewModelBase
             ErrorMessage = $"保存启动器配置失败：{ex.Message}";
         }
     }
+
+    [RelayCommand(CanExecute = nameof(CanEditLaunchSettings))]
+    private async Task SaveLaunchSettingsAsync(CancellationToken cancellationToken)
+    {
+        if (!GameLaunchSettings.TryParse(
+                MinimumMemoryText,
+                MaximumMemoryText,
+                ExtraJvmArgumentsText,
+                ExtraGameArgumentsText,
+                out var settings,
+                out var error)
+            || settings is null)
+        {
+            ErrorMessage = error ?? "启动设置输入无效。";
+            StatusMessage = "启动设置未保存：输入无效。";
+            return;
+        }
+
+        ErrorMessage = null;
+        try
+        {
+            var config = new LauncherConfig(GameDirectory, settings);
+            await _configStore.SaveAsync(config, cancellationToken);
+            ApplyLaunchSettings(config.LaunchSettings);
+            StatusMessage = $"启动设置已保存：{BuildLaunchSettingsSummary(config.LaunchSettings)}。";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = "已取消保存启动设置。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = $"保存启动器配置失败：{ex.Message}";
+        }
+    }
+
+    private bool CanEditLaunchSettings() => !IsDownloading && !IsGameRunning;
 
     /// <summary>填入目录选择器返回的本地路径（仅更新输入框，需保存后生效）。</summary>
     /// <param name="path">所选目录的本地路径；为空时忽略。</param>
@@ -983,7 +1049,13 @@ public partial class MainViewModel : ViewModelBase
         {
             var metadata = await GetVersionMetadataAsync(version, cancellationToken);
             account = await EnsureLaunchAccountAsync(account, cancellationToken);
-            var plan = GameLaunchPlanBuilder.Build(metadata, account, javaRuntime, GameDirectory, _platform);
+            var plan = GameLaunchPlanBuilder.Build(
+                metadata,
+                account,
+                javaRuntime,
+                GameDirectory,
+                _platform,
+                _savedLaunchSettings);
             var sourceText = JavaRuntimeItem.GetSourceText(javaRuntime.Source);
             AppendGameLog(
                 $"[启动器] 正在启动版本 {version.Id}（Java {javaRuntime.Version.DisplayVersion}，{sourceText}）…");
@@ -1265,5 +1337,34 @@ public partial class MainViewModel : ViewModelBase
         JavaRuntimeRequirementText = "点击“检测并匹配 Java”解析所选版本所需的 Java 运行时。";
         MatchedJavaRuntimeText = string.Empty;
         SelectedJavaRuntime = null;
+    }
+
+    private void ApplyLaunchSettings(GameLaunchSettings settings)
+    {
+        _savedLaunchSettings = settings;
+        MinimumMemoryText = settings.MinimumMemoryMegabytes?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        MaximumMemoryText = settings.MaximumMemoryMegabytes?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        ExtraJvmArgumentsText = settings.ExtraJvmArguments;
+        ExtraGameArgumentsText = settings.ExtraGameArguments;
+        OnPropertyChanged(nameof(LaunchSettingsSummary));
+    }
+
+    private static string BuildLaunchSettingsSummary(GameLaunchSettings settings)
+    {
+        var memory = (settings.MinimumMemoryMegabytes, settings.MaximumMemoryMegabytes) switch
+        {
+            (not null, not null) =>
+                $"最小内存 {settings.MinimumMemoryMegabytes} MB，最大内存 {settings.MaximumMemoryMegabytes} MB",
+            (not null, null) => $"最小内存 {settings.MinimumMemoryMegabytes} MB",
+            (null, not null) => $"最大内存 {settings.MaximumMemoryMegabytes} MB",
+            _ => "内存使用 JVM 默认值",
+        };
+        var jvm = settings.ExtraJvmArguments.Length == 0
+            ? "未设置自定义 JVM 参数"
+            : $"自定义 JVM 参数：{settings.ExtraJvmArguments}";
+        var game = settings.ExtraGameArguments.Length == 0
+            ? "未设置自定义游戏参数"
+            : $"自定义游戏参数：{settings.ExtraGameArguments}";
+        return $"{memory}；{jvm}；{game}";
     }
 }
