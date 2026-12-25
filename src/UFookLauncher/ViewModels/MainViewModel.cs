@@ -17,7 +17,8 @@ namespace UFookLauncher.ViewModels;
 /// <summary>
 /// 主窗口视图模型：展示环境信息，获取、搜索与筛选 Minecraft 版本清单并标记已安装版本，
 /// 下载校验所选版本文件，管理离线 / Microsoft 账户登录，加载与保存启动器配置（游戏目录与启动设置），
-/// 按版本要求检测、匹配或下载 Java 运行时，并组装启动参数、运行游戏进程与转发游戏日志。
+/// 按版本要求检测、匹配或下载 Java 运行时，并在一键启动前自动校验补全版本文件、组装启动参数、
+/// 运行游戏进程与转发游戏日志。
 /// </summary>
 public partial class MainViewModel : ViewModelBase
 {
@@ -189,7 +190,17 @@ public partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(IsGameDirectoryEditingEnabled))]
     [NotifyPropertyChangedFor(nameof(IsLaunchSettingsEditingEnabled))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsInstallProgressVisible))]
     public partial bool IsDownloading { get; set; }
+
+    /// <summary>是否正在执行启动前准备（校验并补全版本文件、准备 Java 运行时）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LaunchHintText))]
+    [NotifyPropertyChangedFor(nameof(IsInstallProgressVisible))]
+    public partial bool IsPreparingGame { get; set; }
+
+    /// <summary>是否显示下载 / 启动准备进度区域。</summary>
+    public bool IsInstallProgressVisible => IsDownloading || IsPreparingGame;
 
     [ObservableProperty]
     public partial double ProgressPercent { get; set; }
@@ -304,6 +315,11 @@ public partial class MainViewModel : ViewModelBase
     {
         get
         {
+            if (IsPreparingGame)
+            {
+                return "正在校验并补全版本文件与 Java 运行时，可点击“停止游戏”取消。";
+            }
+
             if (IsGameRunning)
             {
                 return "游戏正在运行中，可点击“停止游戏”终止进程。";
@@ -331,10 +347,10 @@ public partial class MainViewModel : ViewModelBase
 
             if (SelectedJavaRuntime is null)
             {
-                return "请先点击“检测并匹配 Java”。";
+                return $"点击“启动游戏”将自动校验并补全版本 {SelectedVersion.Id} 的文件，并自动准备 Java 运行时。";
             }
 
-            return $"可启动版本 {SelectedVersion.Id}（Java {SelectedJavaRuntime.Version.DisplayVersion}）。";
+            return $"可启动版本 {SelectedVersion.Id}（Java {SelectedJavaRuntime.Version.DisplayVersion}）；启动时会自动校验并补全版本文件。";
         }
     }
 
@@ -483,7 +499,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void OnInstallProgress(VersionInstallProgress progress)
     {
-        if (!IsDownloading)
+        if (!IsDownloading && !IsPreparingGame)
         {
             return;
         }
@@ -494,8 +510,9 @@ public partial class MainViewModel : ViewModelBase
                 ? Math.Clamp(progress.CompletedItems * 100.0 / progress.TotalItems, 0, 100)
                 : 0;
 
+        var prefix = IsPreparingGame ? "启动前校验并补全" : "正在下载并校验";
         DownloadProgressText =
-            $"正在下载并校验（{progress.CompletedItems}/{progress.TotalItems}）：{progress.RelativePath}";
+            $"{prefix}（{progress.CompletedItems}/{progress.TotalItems}）：{progress.RelativePath}";
     }
 
     [RelayCommand]
@@ -1034,20 +1051,26 @@ public partial class MainViewModel : ViewModelBase
     {
         var version = SelectedVersion?.Entry;
         var account = CurrentAccount;
-        var javaRuntime = SelectedJavaRuntime;
-        if (version is null || account is null || javaRuntime is null)
+        if (version is null || account is null)
         {
             return;
         }
 
         IsGameRunning = true;
+        IsPreparingGame = true;
         ErrorMessage = null;
         ClearGameLog();
-        StatusMessage = $"正在准备启动版本 {version.Id}…";
+        ProgressPercent = 0;
+        DownloadProgressText = $"正在校验并补全版本 {version.Id} 文件…";
+        AppendGameLog($"[启动器] 正在准备启动版本 {version.Id}…");
+        StatusMessage = $"正在校验并补全版本 {version.Id} 的文件…";
+        var isPreparing = true;
 
         try
         {
             var metadata = await GetVersionMetadataAsync(version, cancellationToken);
+            var javaRuntime = await PrepareLaunchFilesAsync(version, metadata, cancellationToken);
+
             account = await EnsureLaunchAccountAsync(account, cancellationToken);
             var plan = GameLaunchPlanBuilder.Build(
                 metadata,
@@ -1060,6 +1083,10 @@ public partial class MainViewModel : ViewModelBase
             AppendGameLog(
                 $"[启动器] 正在启动版本 {version.Id}（Java {javaRuntime.Version.DisplayVersion}，{sourceText}）…");
             StatusMessage = $"正在启动版本 {version.Id}…";
+            IsPreparingGame = false;
+            ProgressPercent = 0;
+            DownloadProgressText = string.Empty;
+            isPreparing = false;
 
             var progress = new Progress<string>(AppendGameLog);
             var result = await _gameLauncher.LaunchAsync(plan, progress, cancellationToken);
@@ -1075,7 +1102,9 @@ public partial class MainViewModel : ViewModelBase
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"已停止版本 {version.Id} 的运行。";
+            StatusMessage = isPreparing
+                ? $"已取消版本 {version.Id} 的启动准备。"
+                : $"已停止版本 {version.Id} 的运行。";
         }
         catch (OperationCanceledException)
         {
@@ -1092,9 +1121,34 @@ public partial class MainViewModel : ViewModelBase
             StatusMessage = "游戏未启动：缺少必需文件。";
             ErrorMessage = ex.Message;
         }
+        catch (HashMismatchException ex)
+        {
+            StatusMessage = "游戏未启动：文件完整性校验失败。";
+            ErrorMessage = $"启动前校验文件失败：{ex.Message}";
+        }
+        catch (JavaRuntimeUnavailableException ex)
+        {
+            StatusMessage = "游戏未启动：Java 运行时不可用。";
+            ErrorMessage = ex.Message;
+        }
+        catch (JavaRuntimeChecksumException ex)
+        {
+            StatusMessage = "游戏未启动：Java 运行时完整性校验失败。";
+            ErrorMessage = $"Java 运行时完整性校验失败：{ex.Message}";
+        }
+        catch (InvalidDataException ex)
+        {
+            StatusMessage = "游戏未启动：Java 运行时归档无效。";
+            ErrorMessage = $"Java 运行时归档无效：{ex.Message}";
+        }
+        catch (NotSupportedException ex)
+        {
+            StatusMessage = "游戏未启动：当前平台不受支持。";
+            ErrorMessage = ex.Message;
+        }
         catch (HttpRequestException)
         {
-            StatusMessage = "游戏未启动：无法获取版本详情。";
+            StatusMessage = "游戏未启动：无法获取版本详情或下载文件。";
             ErrorMessage = "启动游戏失败：无法连接服务器，请检查网络后重试。";
         }
         catch (FormatException ex)
@@ -1119,8 +1173,84 @@ public partial class MainViewModel : ViewModelBase
         }
         finally
         {
+            IsPreparingGame = false;
             IsGameRunning = false;
+            ProgressPercent = 0;
+            DownloadProgressText = string.Empty;
         }
+    }
+
+    private async Task<JavaRuntimeInfo> PrepareLaunchFilesAsync(
+        VersionEntry version,
+        VersionMetadata metadata,
+        CancellationToken cancellationToken)
+    {
+        AppendGameLog($"[启动器] 正在校验并补全版本 {version.Id} 文件…");
+        var installProgress = new Progress<VersionInstallProgress>(OnInstallProgress);
+        var installResult = await _versionInstaller.InstallAsync(
+            version,
+            GameDirectory,
+            installProgress,
+            cancellationToken);
+        RefreshInstalledVersions();
+        AppendGameLog(
+            installResult.DownloadedFiles > 0
+                ? $"[启动器] 版本文件校验完成：补全 {installResult.DownloadedFiles} 个文件，复用 {installResult.ReusedFiles} 个文件。"
+                : $"[启动器] 版本文件校验完成：{installResult.ReusedFiles} 个文件均完整，无需补全。");
+
+        var requiredMajor = JavaRuntimeSelector.GetRequiredMajorVersion(metadata);
+        RequiredJavaMajorVersion = requiredMajor;
+        JavaRuntimeRequirementText = $"版本 {version.Id} 需要 Java {requiredMajor}。";
+        ProgressPercent = 0;
+        DownloadProgressText = $"正在检测 Java {requiredMajor} 运行时…";
+
+        var runtimes = await _javaRuntimeDetector.DetectAsync(GameDirectory, cancellationToken);
+        var runtime = JavaRuntimeSelector.Select(requiredMajor, runtimes);
+        if (runtime is null)
+        {
+            AppendGameLog($"[启动器] 未找到 Java {requiredMajor} 运行时，正在自动下载…");
+            StatusMessage = $"未找到 Java {requiredMajor} 运行时，正在自动下载…";
+            var javaProgress = new Progress<JavaRuntimeInstallProgress>(OnAutoLaunchJavaProgress);
+            runtime = await _javaRuntimeInstaller.EnsureInstalledAsync(
+                requiredMajor,
+                GameDirectory,
+                javaProgress,
+                cancellationToken);
+            AppendGameLog(
+                $"[启动器] Java {runtime.Version.DisplayVersion} 运行时已就绪：{runtime.ExecutablePath}");
+
+            var refreshed = await _javaRuntimeDetector.DetectAsync(GameDirectory, cancellationToken);
+            runtimes = refreshed.Any(item => string.Equals(
+                item.ExecutablePath,
+                runtime.ExecutablePath,
+                StringComparison.OrdinalIgnoreCase))
+                ? refreshed
+                : [.. refreshed, runtime];
+        }
+
+        ApplyJavaDetectionResult(version, requiredMajor, runtimes);
+        return SelectedJavaRuntime ?? runtime;
+    }
+
+    private void OnAutoLaunchJavaProgress(JavaRuntimeInstallProgress progress)
+    {
+        if (!IsPreparingGame)
+        {
+            return;
+        }
+
+        ProgressPercent = Math.Clamp(progress.Percent, 0, 100);
+        DownloadProgressText = progress.Stage switch
+        {
+            JavaRuntimeInstallStage.Checking => "正在检查托管 Java 运行时…",
+            JavaRuntimeInstallStage.Resolving => "正在查询可下载的 Java 运行时…",
+            JavaRuntimeInstallStage.Downloading => $"正在自动下载 Java 运行时（{progress.Percent}%）…",
+            JavaRuntimeInstallStage.Verifying => "正在校验 Java 运行时归档…",
+            JavaRuntimeInstallStage.Extracting => "正在解压 Java 运行时…",
+            JavaRuntimeInstallStage.Probing => "正在验证 Java 运行时…",
+            JavaRuntimeInstallStage.Completed => "Java 运行时安装完成。",
+            _ => "正在准备 Java 运行时…",
+        };
     }
 
     private bool CanLaunchGame() =>
@@ -1129,8 +1259,7 @@ public partial class MainViewModel : ViewModelBase
         && !IsDetectingJava
         && !IsInstallingJava
         && SelectedVersion is not null
-        && CurrentAccount is not null
-        && SelectedJavaRuntime is not null;
+        && CurrentAccount is not null;
 
     private async Task<AccountSession> EnsureLaunchAccountAsync(
         AccountSession account,

@@ -1398,7 +1398,7 @@ public class MainViewModelTests
     }
 
     [Fact]
-    public async Task LaunchGameCommand_RequiresVersionAccountAndMatchedJava()
+    public async Task LaunchGameCommand_RequiresVersionAndAccount_AllowsLaunchWithoutMatchedJava()
     {
         var detector = new FakeJavaRuntimeDetector
         {
@@ -1418,14 +1418,243 @@ public class MainViewModelTests
         viewModel.OfflineUsername = "Steve";
         await viewModel.SignInOfflineCommand.ExecuteAsync(null);
 
-        Assert.False(viewModel.LaunchGameCommand.CanExecute(null));
-        Assert.Equal("请先点击“检测并匹配 Java”。", viewModel.LaunchHintText);
+        Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
+        Assert.Contains("将自动校验并补全版本 1.21.4 的文件", viewModel.LaunchHintText, StringComparison.Ordinal);
+        Assert.Contains("自动准备 Java 运行时", viewModel.LaunchHintText, StringComparison.Ordinal);
 
         await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
 
         Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
         Assert.Contains("可启动版本 1.21.4", viewModel.LaunchHintText, StringComparison.Ordinal);
         Assert.Contains("Java 21.0.1", viewModel.LaunchHintText, StringComparison.Ordinal);
+        Assert.Contains("启动时会自动校验并补全版本文件", viewModel.LaunchHintText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LaunchGame_WithoutMatchedJava_AutoDownloadsJavaAndLaunches()
+    {
+        var detector = new FakeJavaRuntimeDetector();
+        var javaInstaller = new FakeJavaRuntimeInstaller();
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            javaRuntimeDetector: detector,
+            javaRuntimeInstaller: javaInstaller,
+            matchJava: false);
+
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
+
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, javaInstaller.CallCount);
+        Assert.Equal(21, javaInstaller.LastMajorVersion);
+        Assert.Equal(viewModel.GameDirectory, javaInstaller.LastGameDirectory);
+        Assert.NotNull(viewModel.SelectedJavaRuntime);
+        Assert.Equal(
+            "/managed/runtime/java-21/bin/java",
+            viewModel.SelectedJavaRuntime!.ExecutablePath);
+        Assert.Equal(1, fakeLauncher.CallCount);
+        Assert.NotNull(fakeLauncher.LastPlan);
+        Assert.Equal(
+            "/managed/runtime/java-21/bin/java",
+            fakeLauncher.LastPlan!.JavaExecutablePath);
+        Assert.Null(viewModel.ErrorMessage);
+        Assert.False(viewModel.IsGameRunning);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.False(viewModel.IsInstallProgressVisible);
+        Assert.Equal("游戏 1.21.4 已退出（退出码 0）。", viewModel.StatusMessage);
+        Assert.Contains(viewModel.GameLogLines, line =>
+            line.Contains("未找到 Java 21 运行时，正在自动下载", StringComparison.Ordinal));
+        Assert.Contains(viewModel.GameLogLines, line =>
+            line.Contains("Java 21.0.13 运行时已就绪", StringComparison.Ordinal));
+        Assert.Contains("Java 21", viewModel.MatchedJavaRuntimeText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LaunchGame_AutoPrepare_VerifiesVersionFilesBeforeLaunching()
+    {
+        var order = new List<string>();
+        var installer = new FakeInstaller((version, gameDirectory, progress, _) =>
+        {
+            order.Add("install");
+            Assert.Equal("1.21.4", version.Id);
+            progress?.Report(new VersionInstallProgress(
+                1,
+                2,
+                "versions/1.21.4/1.21.4.jar",
+                5,
+                10));
+            return Task.FromResult(new VersionInstallResult(version.Id, 1, 2, 5));
+        });
+        var launcher = new FakeGameLauncher((_, _, _) =>
+        {
+            order.Add("launch");
+            return Task.FromResult(new GameLaunchResult(0));
+        });
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            versionInstaller: installer);
+
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+
+        Assert.Equal(["install", "launch"], order);
+        Assert.Equal(viewModel.GameDirectory, installer.LastGameDirectory);
+        Assert.Equal(1, fakeLauncher.CallCount);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.Equal(0, viewModel.ProgressPercent);
+        Assert.Empty(viewModel.DownloadProgressText);
+        Assert.Contains(viewModel.GameLogLines, line =>
+            line.Contains("正在校验并补全版本 1.21.4 文件", StringComparison.Ordinal));
+        Assert.Contains(viewModel.GameLogLines, line =>
+            line.Contains("版本文件校验完成：补全 1 个文件，复用 2 个文件", StringComparison.Ordinal));
+        Assert.Equal("游戏 1.21.4 已退出（退出码 0）。", viewModel.StatusMessage);
+    }
+
+    [Fact]
+    public async Task LaunchGame_AutoPrepare_CancelDuringVersionInstall_ReportsCancelWithoutLaunch()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var installer = new FakeInstaller(async (_, _, _, cancellationToken) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new VersionInstallResult("unused", 0, 0, 0);
+        });
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            versionInstaller: installer);
+
+        var launchTask = viewModel.LaunchGameCommand.ExecuteAsync(null);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.IsGameRunning);
+        Assert.True(viewModel.IsPreparingGame);
+        Assert.True(viewModel.IsInstallProgressVisible);
+        Assert.Contains(
+            "正在校验并补全版本文件与 Java 运行时",
+            viewModel.LaunchHintText,
+            StringComparison.Ordinal);
+        Assert.False(viewModel.LaunchGameCommand.CanExecute(null));
+        Assert.False(viewModel.SaveGameDirectoryCommand.CanExecute(null));
+        Assert.False(viewModel.InstallVersionCommand.CanExecute(null));
+
+        viewModel.LaunchGameCancelCommand.Execute(null);
+        await launchTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.IsGameRunning);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.False(viewModel.IsInstallProgressVisible);
+        Assert.Null(viewModel.ErrorMessage);
+        Assert.Contains("已取消版本 1.21.4 的启动准备", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal(0, fakeLauncher.CallCount);
+        Assert.Equal(0, viewModel.ProgressPercent);
+        Assert.Empty(viewModel.DownloadProgressText);
+        Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData("hash", "启动前校验文件失败")]
+    [InlineData("http", "无法连接服务器")]
+    [InlineData("io", "准备游戏文件失败：disk full")]
+    public async Task LaunchGame_AutoPrepare_VersionFailure_MapsErrorAndAbortsLaunch(string kind, string expected)
+    {
+        var installer = new FakeInstaller((_, _, _, _) =>
+            Task.FromException<VersionInstallResult>(kind switch
+            {
+                "hash" => new HashMismatchException("versions/1.21.4/1.21.4.jar", "expected", "actual"),
+                "http" => new HttpRequestException("connection refused"),
+                _ => new IOException("disk full"),
+            }));
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            versionInstaller: installer);
+
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, fakeLauncher.CallCount);
+        Assert.False(viewModel.IsGameRunning);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.False(viewModel.IsInstallProgressVisible);
+        Assert.Equal(0, viewModel.ProgressPercent);
+        Assert.Empty(viewModel.DownloadProgressText);
+        Assert.Contains(expected, viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("游戏未启动", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LaunchGame_AutoPrepare_JavaDownloadProgress_ShowsInSharedProgressArea()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var javaInstaller = new FakeJavaRuntimeInstaller(async (major, _, progress, cancellationToken) =>
+        {
+            progress?.Report(new JavaRuntimeInstallProgress(40, JavaRuntimeInstallStage.Downloading));
+            entered.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return new JavaRuntimeInfo(
+                $"/managed/runtime/java-{major}/bin/java",
+                JavaVersion.Parse($"{major}.0.13"),
+                JavaRuntimeSource.Managed);
+        });
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            javaRuntimeDetector: new FakeJavaRuntimeDetector(),
+            javaRuntimeInstaller: javaInstaller,
+            matchJava: false);
+
+        var launchTask = viewModel.LaunchGameCommand.ExecuteAsync(null);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() =>
+            viewModel.DownloadProgressText.Contains("正在自动下载 Java 运行时（40%）", StringComparison.Ordinal));
+
+        Assert.True(viewModel.IsPreparingGame);
+        Assert.True(viewModel.IsInstallProgressVisible);
+        Assert.Equal(40, viewModel.ProgressPercent);
+        Assert.Contains(
+            "正在校验并补全版本文件与 Java 运行时",
+            viewModel.LaunchHintText,
+            StringComparison.Ordinal);
+        Assert.Equal(0, fakeLauncher.CallCount);
+
+        release.TrySetResult();
+        await launchTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, fakeLauncher.CallCount);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.Equal(0, viewModel.ProgressPercent);
+        Assert.Empty(viewModel.DownloadProgressText);
+        Assert.Null(viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task LaunchGame_AutoPrepare_JavaDownloadFailure_MapsErrorAndAbortsLaunch()
+    {
+        var javaInstaller = new FakeJavaRuntimeInstaller((major, _, _, _) =>
+            Task.FromException<JavaRuntimeInfo>(
+                new JavaRuntimeUnavailableException(major, "Windows", "x64")));
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, fakeLauncher, _) = await CreateLaunchReadyViewModelAsync(
+            launcher,
+            javaRuntimeDetector: new FakeJavaRuntimeDetector(),
+            javaRuntimeInstaller: javaInstaller,
+            matchJava: false);
+
+        await viewModel.LaunchGameCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, javaInstaller.CallCount);
+        Assert.Equal(0, fakeLauncher.CallCount);
+        Assert.False(viewModel.IsGameRunning);
+        Assert.False(viewModel.IsPreparingGame);
+        Assert.False(viewModel.IsInstallProgressVisible);
+        Assert.Contains("未找到适用于当前平台", viewModel.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("Java 运行时不可用", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Null(viewModel.SelectedJavaRuntime);
+        Assert.True(viewModel.LaunchGameCommand.CanExecute(null));
     }
 
     [Fact]
@@ -1734,7 +1963,11 @@ public class MainViewModelTests
         FakeGameLauncher? gameLauncher = null,
         FakeAccountStore? accountStore = null,
         MicrosoftAuthFlow? microsoftAuthFlow = null,
-        FakeConfigStore? configStore = null)
+        FakeConfigStore? configStore = null,
+        FakeInstaller? versionInstaller = null,
+        FakeJavaRuntimeDetector? javaRuntimeDetector = null,
+        FakeJavaRuntimeInstaller? javaRuntimeInstaller = null,
+        bool matchJava = true)
     {
         var metadataSource = new FakeVersionMetadataSource
         {
@@ -1743,7 +1976,7 @@ public class MainViewModelTests
                 new JavaVersionInfo("java-runtime", 21),
                 CreateLaunchArguments())),
         };
-        var detector = new FakeJavaRuntimeDetector
+        var detector = javaRuntimeDetector ?? new FakeJavaRuntimeDetector
         {
             Handler = static (_, _) => Task.FromResult<IReadOnlyList<JavaRuntimeInfo>>(
                 [new JavaRuntimeInfo("/java/bin/java", JavaVersion.Parse("21.0.5"), JavaRuntimeSource.Managed)]),
@@ -1754,10 +1987,12 @@ public class MainViewModelTests
             Session = AccountSession.CreateOffline(OfflineAccount.CreateProfile("Steve")),
         };
         var (viewModel, _, _, _) = CreateViewModel(
+            installer: versionInstaller,
             accountStore: store,
             microsoftAuthFlow: microsoftAuthFlow,
             metadataSource: metadataSource,
             javaRuntimeDetector: detector,
+            javaRuntimeInstaller: javaRuntimeInstaller,
             gameLauncher: launcher,
             configStore: configStore);
         if (configStore is not null)
@@ -1767,7 +2002,11 @@ public class MainViewModelTests
 
         await viewModel.LoadAccountCommand.ExecuteAsync(null);
         await viewModel.LoadVersionsCommand.ExecuteAsync(null);
-        await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        if (matchJava)
+        {
+            await viewModel.MatchJavaRuntimeCommand.ExecuteAsync(null);
+        }
+
         viewModel.GameDirectory = CreateAbsolutePath("ufook-vm-launch-game");
         return (viewModel, metadataSource, launcher, store);
     }
