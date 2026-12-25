@@ -16,9 +16,16 @@
 - 主窗口版本列表：默认仅显示正式版并选中最新正式版，支持正式版 / 快照 / 旧版 Beta / 旧版 Alpha / 全部类型切换与版本号即时搜索；列表项显示类型标签、UTC 发布日期（`yyyy-MM-dd`）与“已安装”标记；加载清单、安装完成与切换 / 保存 / 恢复游戏目录后刷新标记；筛选保持可见选中项与 Java 匹配状态，无结果时显示空提示并禁用依赖版本的操作
 - 视图模型新增 `VersionListItem`、`VersionTypeOption`、`VersionSearchText`、`SelectedVersionType`、`VersionTypeOptions`、`IsVersionListEmpty`、`VersionListEmptyText`；`Versions` 与 `SelectedVersion` 改为 `VersionListItem`，构造注入可选 `IInstalledVersionScanner`（`null` 时不标记已安装）
 
+#### 启动设置
+
+- 核心层 `ArgumentLineSplitter`（按空白拆分参数文本、单 / 双引号分组、反斜杠字面处理、未闭合引号抛出 `FormatException`）与 `GameLaunchSettings`（JVM 最小 / 最大内存 64–1048576 MB、最小不大于最大、自定义参数换行 / 空字符与引号校验、`TryParse` 文本解析）
+- `GameLaunchPlanBuilder` 新增可选 `GameLaunchSettings` 参数：在版本 JVM 参数之后追加 `-Xms` / `-Xmx` 与自定义 JVM 参数、在版本游戏参数之后追加自定义游戏参数，自定义参数支持版本占位符；未传入时行为不变
+- `LauncherConfig` 新增启动设置；`LauncherConfigJson` 协议升级至版本 2（`minimumMemoryMegabytes` / `maximumMemoryMegabytes` / `extraJvmArguments` / `extraGameArguments`，未设置字段省略），并兼容读取版本 1（仅游戏目录、启动设置取默认值）
+- 主窗口左侧新增“启动设置”区域：最小 / 最大内存、自定义 JVM / 游戏参数输入与“保存启动设置”按钮及生效摘要；`MainViewModel` 新增 `MinimumMemoryText` / `MaximumMemoryText` / `ExtraJvmArgumentsText` / `ExtraGameArgumentsText`、`SaveLaunchSettingsCommand`、`LaunchSettingsSummary` 与 `IsLaunchSettingsEditingEnabled`，保存时校验并规范化输入、保留游戏目录，保存 / 恢复游戏目录时保留启动设置，启动游戏时仅应用已保存设置
+
 ### 测试
 
-- 新增 `VersionListFilterTests`、`InstalledVersionScannerTests` 并扩展 `MainViewModelTests`；测试总数 564 项（v0.1.0 为 525 项）
+- 新增 `VersionListFilterTests`、`InstalledVersionScannerTests`、`ArgumentLineSplitterTests`、`GameLaunchSettingsTests`，扩展 `LauncherConfigTests`、`LauncherConfigJsonTests`、`GameLaunchPlanBuilderTests` 与 `MainViewModelTests`；测试总数 646 项（v0.1.0 为 525 项）
 
 ## [0.1.0] - 2026-12-24
 
