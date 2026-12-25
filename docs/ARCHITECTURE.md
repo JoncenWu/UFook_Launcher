@@ -44,13 +44,17 @@
   （最小 / 最大内存、自定义 JVM / 游戏参数输入、保存按钮及当前生效摘要）、Java 运行时区域
   （检测并匹配 / 下载 / 取消按钮、进度条与进度文本、需求说明、匹配结论与检测列表）与“游戏日志”只读区域
   （自动换行、垂直滚动），右侧提供版本清单加载、类型筛选与版本号搜索、版本选择与已安装标记、下载并校验按钮、进度条、取消按钮、状态 / 错误提示，
-  以及底部的启动提示、“启动游戏”与运行中可见的“停止游戏”按钮；窗口打开时触发已保存配置与账户恢复。
+  以及底部的启动提示、“启动游戏”与运行中（含启动准备阶段）可见的“停止游戏”按钮；右侧进度条与进度文本同时用于手动下载和启动前自动准备；
+  窗口打开时触发已保存配置与账户恢复。
   “浏览…”按钮事件由代码隐藏调用 Avalonia `StorageProvider` 的目录选择器并把路径交给视图模型。
 - 视图模型：`ViewModels/` 基于 `CommunityToolkit.Mvvm`（`ObservableObject`、`[ObservableProperty]`、`[RelayCommand]`）；
   `VersionListItem` 封装清单条目并暴露类型标签、UTC 发布日期与可观察的“已安装”标记，`VersionTypeOption`
   提供类型筛选下拉选项，`MainViewModel` 负责搜索 / 筛选、与扫描结果同步已安装标记并维持选中项与 Java 匹配状态；
   `MainViewModel` 同时维护启动设置输入缓冲（`MinimumMemoryText` / `MaximumMemoryText` / `ExtraJvmArgumentsText` /
   `ExtraGameArgumentsText`）、`SaveLaunchSettingsCommand` 与 `LaunchSettingsSummary`，仅已保存设置进入启动计划。
+  “启动游戏”仅要求已选版本与已登录：`LaunchGameAsync` 在启动前自动调用 `IVersionInstaller` 校验并补全版本文件，
+  通过 `IJavaRuntimeDetector` 匹配、缺失时由 `IJavaRuntimeInstaller` 自动下载 Java 运行时，准备阶段以 `IsPreparingGame`
+  驱动统一进度区域并允许取消，随后刷新 Microsoft 令牌、组装启动计划并运行游戏。
 - 服务：`Services/HttpVersionManifestSource` 通过 `HttpClient` 获取 Mojang 版本清单并交由核心层解析；
   `Services/VersionInstallService` 实现版本文件安装：复用已校验文件、并发下载并流式计算 SHA-1、
   临时文件校验通过后原子替换，支持进度回报与取消；同时先校验并解析资源索引（`AssetIndexParser`），
@@ -165,6 +169,7 @@
 | 发布形态 | 自包含单文件 + 内置原生库（首次运行解压）+ 单文件压缩 + Release 剔除 PDB | 用户无需安装 .NET 或处理散落依赖；三个 RID 各产出一个约 50 MB 的可执行文件，归档约 43–45 MB |
 | 发布触发与产物 | 推送 `v*.*.*` 标签 → 原生 Windows / Linux / macOS 矩阵构建 → 版本化归档与 `SHA256SUMS.txt` → GitHub Release | 原生构建保留 Linux 执行权限并确保平台二进制正确；版本化文件名便于归档与核对；校验和便于验证完整性 |
 | 发布说明 | 优先使用仓库内 `docs/releases/{tag}.md`，缺失时创建回退 `--generate-notes`；重复运行更新标题与说明并覆盖上传 | 发布说明随仓库评审与版本化；工作流重跑幂等，已发布标签不移动，修复递增补丁版本 |
+| 一键启动自动准备 | “启动游戏”仅要求已选版本与已登录；启动前始终调用 `IVersionInstaller.InstallAsync` 校验并补全版本文件（本地 SHA-1 复用有效项），再检测匹配 Java，缺失时自动调用 `IJavaRuntimeInstaller.EnsureInstalledAsync`；准备阶段 `IsPreparingGame` 与手动下载共用进度区域，取消语义按是否已调用 `LaunchAsync` 区分 | 将“下载校验 → 匹配 / 下载 Java → 启动”合并为一次操作，减少漏步与运行期缺文件失败；自动补全只在本地校验失败时下载，已完整文件不重复传输；手动步骤与已保存启动设置保持可用 |
 
 ## 打包与发布
 
@@ -197,6 +202,7 @@
 | M6 | 资源对象 | 下载并校验资源索引引用的资源对象，兼容旧版 `virtual` / `map_to_resources` 目录映射 |
 | M7 | 版本列表筛选 | 正式版 / 快照 / 旧版 Beta / 旧版 Alpha 类型筛选、版本号搜索与“已安装”标记 |
 | M8 | 启动设置 | 配置 JVM 内存与自定义 JVM / 游戏参数，随配置持久化并追加到启动计划 |
+| M9 | 一键启动 | 启动前自动校验并补全版本文件、自动检测 / 下载 Java 运行时，准备阶段统一进度显示并支持取消 |
 
 ## 路线图
 
@@ -210,6 +216,7 @@
 - [x] 资源对象下载与旧版资源映射
 - [x] 版本列表搜索、类型筛选与已安装标记
 - [x] 启动设置（JVM 内存与自定义 JVM / 游戏参数）
+- [x] 一键启动（启动前自动校验补全版本文件与自动准备 Java 运行时）
 - [x] 首次正式版本发布（v0.1.0）
   - [x] 打包配置、发布工作流、发布说明与发布指南
   - [x] 打 `v0.1.0` 标签触发 Release 工作流并核对产物

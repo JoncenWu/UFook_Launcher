@@ -23,9 +23,16 @@
 - `LauncherConfig` 新增启动设置；`LauncherConfigJson` 协议升级至版本 2（`minimumMemoryMegabytes` / `maximumMemoryMegabytes` / `extraJvmArguments` / `extraGameArguments`，未设置字段省略），并兼容读取版本 1（仅游戏目录、启动设置取默认值）
 - 主窗口左侧新增“启动设置”区域：最小 / 最大内存、自定义 JVM / 游戏参数输入与“保存启动设置”按钮及生效摘要；`MainViewModel` 新增 `MinimumMemoryText` / `MaximumMemoryText` / `ExtraJvmArgumentsText` / `ExtraGameArgumentsText`、`SaveLaunchSettingsCommand`、`LaunchSettingsSummary` 与 `IsLaunchSettingsEditingEnabled`，保存时校验并规范化输入、保留游戏目录，保存 / 恢复游戏目录时保留启动设置，启动游戏时仅应用已保存设置
 
+#### 一键启动自动准备
+
+- “启动游戏”不再要求预先匹配 Java：只要已选择版本并登录账户即可启动；启动前自动调用版本安装器校验并补全版本文件（版本详情、客户端、资源索引、日志配置、库文件、资源对象与旧版映射，完整文件复用，仅重新下载缺失或损坏项），并刷新已安装标记
+- 启动前按版本详情要求自动检测并匹配 Java 运行时；本机缺少匹配主版本时自动下载并安装托管 Temurin JRE，随后更新需求说明、匹配结论与检测列表
+- 新增 `MainViewModel.IsPreparingGame` 与 `IsInstallProgressVisible`：启动准备阶段与手动下载共用右侧进度条 / 进度文本（文件校验补全显示“启动前校验并补全（x/y）：路径”，Java 自动下载显示阶段与百分比），手动下载的“取消”按钮保持仅下载时可见；准备阶段可通过“停止游戏”取消并给出“已取消版本 {id} 的启动准备。”，游戏启动后的取消仍提示已停止运行
+- 补充启动前自动准备错误映射：哈希校验失败、Java 运行时不可用 / 校验失败、归档无效与平台不支持等均中止启动并保留中文错误提示，可修正后重试；既有的元数据、网络、格式、IO 与启动器错误提示保持兼容
+
 ### 测试
 
-- 新增 `VersionListFilterTests`、`InstalledVersionScannerTests`、`ArgumentLineSplitterTests`、`GameLaunchSettingsTests`，扩展 `LauncherConfigTests`、`LauncherConfigJsonTests`、`GameLaunchPlanBuilderTests` 与 `MainViewModelTests`；测试总数 646 项（v0.1.0 为 525 项）
+- 新增 `VersionListFilterTests`、`InstalledVersionScannerTests`、`ArgumentLineSplitterTests`、`GameLaunchSettingsTests`，扩展 `LauncherConfigTests`、`LauncherConfigJsonTests`、`GameLaunchPlanBuilderTests` 与 `MainViewModelTests`；测试总数 654 项（v0.1.0 为 525 项）
 
 ## [0.1.0] - 2026-12-24
 
